@@ -183,6 +183,7 @@ struct FileArgs {
     mode: Option<String>,
     from: Option<String>,
     to: Option<String>,
+    content: Option<String>,
 }
 #[derive(Serialize, Default)]
 struct FileRes {
@@ -228,6 +229,45 @@ fn file_rename(app: AppHandle, a: FileArgs) -> FileRes {
         Ok(FileRes { rel: Some(rel_of(&root, &to)), ..Default::default() })
     };
     run().unwrap_or_else(err)
+}
+
+/* ---------------- 笔记（Markdown，保存在本地库目录中） ---------------- */
+fn md_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let p = in_lib(root, rel)?;
+    if ext_of(&p) != ".md" { return Err("只能读写 .md 笔记".into()); }
+    Ok(p)
+}
+#[tauri::command]
+fn note_create(app: AppHandle, a: FileArgs) -> FileRes {
+    let run = || -> Result<FileRes, String> {
+        let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+        let segs = safe_segs(&a.name.unwrap_or_default());
+        if segs.is_empty() { return Err("笔记名称无效".into()); }
+        let to = md_path(&root, &(segs.join("/") + ".md"))?;
+        if let Some(p) = to.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let to = unique_path(to, None);
+        fs::write(&to, a.content.unwrap_or_default()).map_err(|e| e.to_string())?;
+        Ok(FileRes { rel: Some(rel_of(&root, &to)), ..Default::default() })
+    };
+    run().unwrap_or_else(err)
+}
+#[tauri::command]
+fn note_write(app: AppHandle, a: FileArgs) -> FileRes {
+    let run = || -> Result<FileRes, String> {
+        let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+        let rel = a.rel.unwrap_or_default();
+        let p = md_path(&root, &rel)?;
+        if let Some(d) = p.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+        fs::write(&p, a.content.unwrap_or_default()).map_err(|e| e.to_string())?;
+        Ok(FileRes { rel: Some(rel), ..Default::default() })
+    };
+    run().unwrap_or_else(err)
+}
+#[tauri::command]
+fn note_read(app: AppHandle, a: FileArgs) -> Result<String, String> {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    let p = md_path(&root, &a.rel.unwrap_or_default())?;
+    fs::read_to_string(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "笔记文件不存在".into() } else { e.to_string() })
 }
 
 #[tauri::command]
@@ -440,7 +480,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
-            open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report
+            open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
+            note_create, note_write, note_read
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

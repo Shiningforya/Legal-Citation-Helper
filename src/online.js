@@ -195,5 +195,5 @@ async function verify(r) {
   return out;
 }
 
-root.CiteOnline = { lookup, verify, needsCheck, sim, detectId, byDOI, byISBN, isbnOK };
+root.CiteOnline = { lookup, verify, needsCheck, sim, detectId, byDOI, byISBN, isbnOK, hitToResult };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

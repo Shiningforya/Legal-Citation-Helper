@@ -88,7 +88,7 @@
     </div>
 
     <div class="card" id="bt-files">
-      <div class="dropzone" id="drop" data-drop tabindex="0" role="button" aria-label="选择文献文件">
+      <div class="dropzone" id="drop" data-drop data-drop-fallback tabindex="0" role="button" aria-label="选择文献文件">
         <svg class="i"><use href="#i-upload"/></svg>
         <strong>拖入文献文件，或点击选择</strong>
         <span class="muted small">PDF · Word（.docx）· 另存的网页（.html）· 知网/EndNote/Zotero 导出的 RIS、ENW、BibTeX · 纯文本</span>
@@ -98,7 +98,7 @@
     </div>
 
     <div class="card" id="bt-doc" hidden>
-      <div class="dropzone" id="docDrop" data-drop tabindex="0" role="button" aria-label="选择书稿">
+      <div class="dropzone" id="docDrop" data-drop data-drop-fallback tabindex="0" role="button" aria-label="选择书稿">
         <svg class="i"><use href="#i-doc"/></svg>
         <strong>拖入书稿（.docx），或点击选择</strong>
         <span class="muted small">逐条检查脚注（没有脚注时检查尾注），确认后导出修改过的书稿；正文与其他格式不变</span>

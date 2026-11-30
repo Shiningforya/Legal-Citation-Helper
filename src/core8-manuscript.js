@@ -79,5 +79,50 @@ function rewriteNotes(notesXml, changes, kind) {
   });
 }
 
-root.CiteDoc = { readNotes, rewriteNotes, paraText, KIND };
+/* ---------- 脚注问题检查：缺少要素、无法识别 ---------- */
+const SHORT_RE = /^(?:参见|又见|另见|见)?\s*(同上|同前|前引|前注|上引|Ibid|Id\.|supra|op\. cit)/i;
+const PAGE_KEYS = ['page', 'pin'];
+/** 看起来像文献引注（而非说明性文字） */
+function looksCited(t) {
+  return /《|〈|“[^”]{2,}”\s*[，,]\s*载|载于?《|\bv\.\s|https?:\/\/|出版社|\b(19|20)\d{2}\b.*\d+\s*\(|Law Review|L\.\s?Rev|Journal/i.test(t);
+}
+/** 从无法识别的引注中取出作者与标题，供联网查找 */
+function guessTitle(raw) {
+  const X = root.CiteParse;
+  const body = X.stripLead(X.stripNumber(String(raw || '')).body).body;
+  let m = body.match(/^(.{1,40}?)\s*[：:]\s*《([^》]{4,120})(?:》|$|。)/) || body.match(/^(.{0,40}?)《([^》]{4,120})(?:》|。|$)/);
+  if (m) return { author: m[1].replace(/[,，]?\s*(主编|编著|著|编|译)$/, '').trim(), title: m[2].replace(/[。，,]+$/, '').trim() };
+  m = body.match(/^(.{2,60}?),\s*(.{6,200}?),\s*\d+\s+[A-Z]/);
+  if (m) return { author: m[1], title: m[2] };
+  return null;
+}
+/**
+ * 检查一条脚注（processBatch 的结果）：返回 [{ lv: 'error' | 'warn', m, r }]
+ * error：缺少基本要素或无法识别；warn：可能需要补充（如未标页码）
+ */
+function noteIssues(item) {
+  const T = root.CiteTypes, out = [];
+  const add = (lv, m, r) => { if (!out.some(x => x.m === m)) out.push({ lv, m, r: r || '' }); };
+  for (const p of item.parts || []) {
+    const raw = String(p.raw || '').trim();
+    if (p.via === 'parse') {
+      if (p.short) continue;
+      (p.warns || []).filter(w => w.lv === 'error').forEach(w => add('error', w.m, w.r));
+      const t = T.TYPES[p.type], d = p.data || {};
+      if (t && /article|book|chapter|thesis/.test(p.type) && t.fields.some(f => PAGE_KEYS.includes(f.k)) && !PAGE_KEYS.some(k => String(d[k] || '').trim()))
+        add('warn', d.lead ? '未标页码：概括引用可不标；引用具体内容时请补充' : '未标页码：引用特定内容须标明页码', '第48条');
+      continue;
+    }
+    if (!raw || SHORT_RE.test(raw) || !looksCited(raw)) continue;
+    const open = (raw.match(/《/g) || []).length, close = (raw.match(/》/g) || []).length;
+    const iopen = (raw.match(/〈/g) || []).length, iclose = (raw.match(/〉/g) || []).length;
+    if (open !== close || iopen !== iclose) add('error', '书名号不完整，标题可能被截断');
+    const afterTitle = raw.slice(raw.lastIndexOf('》') + 1);
+    if (/《/.test(raw) && !/载|出版社|书局|印书馆|(19|20)\d{2}\s*年|\d{4}[,，]|网站|https?:/.test(afterTitle)) add('error', '缺少出处：期刊、出版社或出版年份等');
+    if (!out.some(x => x.lv === 'error')) add('error', '未能识别为完整的引注，请核对是否缺少信息');
+  }
+  return out;
+}
+
+root.CiteDoc = { readNotes, rewriteNotes, paraText, KIND, noteIssues, guessTitle, looksCited };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

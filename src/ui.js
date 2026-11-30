@@ -49,7 +49,7 @@ const FMT_SETTINGS = [
 ];
 const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle: 'title', ibid: true, cnKeep: '2', enKeep: '1', aiProvider: '', aiBase: '', aiModel: '', aiRemember: false,
   theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: false, bibHead: 'plain',
-  onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true });
+  onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记' });
 const GEN_SETTINGS = [
   { group: '外观', items: [{ k: 'theme', l: '外观', opts: [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']] }] },
   { group: '批量处理', items: [
@@ -132,12 +132,13 @@ function libSettings() {
   const tplIn = el('input', { type: 'text', spellcheck: 'false', oninput: e => { S.nameTpl = e.target.value; saveSet(); showPreview(); } }); tplIn.value = S.nameTpl;
   const insert = k => { const p = tplIn.selectionStart ?? tplIn.value.length; tplIn.value = tplIn.value.slice(0, p) + '{' + k + '}' + tplIn.value.slice(tplIn.selectionEnd ?? p); S.nameTpl = tplIn.value; saveSet(); showPreview(); tplIn.focus(); };
   showPreview();
+  const noteDirIn = el('input', { type: 'text', spellcheck: 'false', placeholder: '笔记', onchange: e => { S.noteDir = e.target.value.trim().replace(/^[\/\\]+|[\/\\]+$/g, '') || '笔记'; e.target.value = S.noteDir; saveSet(); } }); noteDirIn.value = S.noteDir || '笔记';
   const choose = async () => {
     const p = await D.files.chooseDir(libDir()); if (!p || p === libDir()) return;
-    const rels = lib.flatMap(e => e.files.map(f => f.rel));
+    const rels = lib.flatMap(e => e.files.map(f => f.rel).concat(e.note && e.note.rel ? [e.note.rel] : []));
     if (rels.length && await ask(`把现有的 ${rels.length} 个附件移动到新目录？\n选“取消”则只更改目录，旧文件保留在原处。`)) {
       const map = await D.files.move({ from: libDir(), to: p, rels });
-      lib.forEach(e => e.files.forEach(f => { if (map[f.rel] && !map[f.rel].error) f.rel = map[f.rel].rel; }));
+      lib.forEach(e => { e.files.forEach(f => { if (map[f.rel] && !map[f.rel].error) f.rel = map[f.rel].rel; }); if (e.note && map[e.note.rel] && !map[e.note.rel].error) e.note.rel = map[e.note.rel].rel; });
       saveLib();
       const bad = Object.values(map).filter(x => x.error).length;
       toast(bad ? `${bad} 个附件未能移动` : '附件已移动到新目录');
@@ -155,8 +156,13 @@ function libSettings() {
         preview, el('span', { class: 'hint', text: '用“/”可建子文件夹，如 {类型}/{作者}_{年份}_{主标题}。不合法的字符会被替换为下划线，重名时自动加 (2)。' })),
       cellFor({ k: 'importMode', l: '添加附件时', opts: [['copy', '复制到库目录（保留原文件）'], ['move', '移动到库目录']] }, onSettingChange),
       cellFor({ k: 'renameOnImport', l: '添加时按命名格式重命名', check: true }, onSettingChange),
-      cellFor({ k: 'autoRename', l: '编辑条目后自动重命名其附件', check: true }, onSettingChange)),
+      cellFor({ k: 'autoRename', l: '编辑条目后自动重命名其附件和笔记', check: true }, onSettingChange)),
     el('p', { class: 'group-note', text: '附件保存在本地库目录中，文献库只记录它们的位置。删除条目时，附件会移到废纸篓 / 回收站。' }),
+    el('div', { class: 'group-title', text: '笔记' }),
+    el('div', { class: 'group' },
+      cellFor({ k: 'noteOpen', l: '打开笔记', opts: [['app', '在本程序中编辑'], ['system', '用系统默认的 Markdown 应用打开']] }, onSettingChange),
+      el('div', { class: 'cell' }, el('span', { class: 'lab' }, '笔记文件夹'), el('div', { class: 'grow' }, noteDirIn))),
+    el('p', { class: 'group-note', text: '每条文献的笔记是一个 .md 文件，保存在本地库目录的笔记文件夹中，文件名与附件命名格式一致。' }),
   ];
 }
 function openSettings(tab) { setTab = tab || setTab; renderSettings(); $('#sheetBg').classList.add('on'); }
@@ -403,6 +409,10 @@ function setBatchMode(m) {
   renderResults();
 }
 const noteMode = () => batchMode === 'paste' || batchMode === 'doc';
+const noteOver = { paste: new Map(), doc: new Map() };   // 原文 → 采用的联网查找结果
+const noteHint = new Map();                              // 原文 → 联网查找的结果（null 表示没找到）
+let onlyIssues = false;
+const forceUse = new Set();   // 采用联网结果后应勾选的注号
 const noteItems = () => (batchMode === 'doc' ? docItems : pasteItems);
 $$('#batchSeg button').forEach(b => b.onclick = () => setBatchMode(b.dataset.mode));
 
@@ -419,6 +429,8 @@ async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ le
 const batchOpts = () => Object.assign(opts(), { mode: S.btMode, recite: !!S.btRecite, keepNum: !!S.btKeepNum, start: +S.btStart || 1 });
 /** 处理脚注文本：先用规则，规则无法识别的再交给 AI（如已开启） */
 async function processNotes(text, o, btn, set) {
+  const manual = noteOver[batchMode === 'doc' ? 'doc' : 'paste'];
+  if (manual.size) o = Object.assign(o, { overrides: new Map(manual) });
   const first = X.processBatch(text, o);
   set(first);
   if (!(S.btAI && o.mode === 'smart' && aiReady())) return;
@@ -432,6 +444,7 @@ async function processNotes(text, o, btn, set) {
     done++; $('#resStat').textContent = `AI 识别 ${done}/${raws.length}`;
   });
   if (bt) spinOff(bt);
+  manual.forEach((v, k) => over.set(k, v));
   set(X.processBatch(text, Object.assign(o, { overrides: over })));
   if (fail) toast(`${fail} 条 AI 识别失败，已保留规则校对结果`);
 }
@@ -440,19 +453,22 @@ async function runBatch() {
 }
 
 /* ---------- 检查书稿（.docx 脚注） ---------- */
-async function runDoc() {
+async function runDoc(keepUse) {
   if (!docMs) return;
+  if (keepUse !== true) keepUse = false;
   const lines = docMs.notes.map((n, i) => (n.text ? `[${i + 1}] ${n.text}` : '')).filter(Boolean).join('\n');
   const o = Object.assign(batchOpts(), { keepNum: true, start: 1 });
+  const keep = keepUse ? new Set(docUse) : null;
   await processNotes(lines, o, () => $('#docRerun'), items => {
     docItems = items; docUse.clear();
-    items.forEach(it => { const n = docMs.notes[it.n - 1]; if (it.changed && n && !n.field) docUse.add(it.n); });
+    items.forEach(it => { const n = docMs.notes[it.n - 1]; if (it.changed && n && (forceUse.has(it.n) || (keep ? keep.has(it.n) : !n.field))) docUse.add(it.n); });
     renderDocInfo(); renderResults();
   });
 }
 async function loadManuscript(file) {
   if (!file) return;
   const info = $('#docInfo'); info.hidden = false; info.textContent = '正在读取 ' + file.name + '…';
+  noteOver.doc.clear(); noteHint.clear(); forceUse.clear();
   try { docMs = await F.readManuscript(file); }
   catch (e) { docMs = null; docItems = []; docUse.clear(); info.innerHTML = ''; info.append(el('span', { class: 'badge red' }, '无法读取'), ' ', e.message); renderResults(); return; }
   await runDoc();
@@ -461,12 +477,16 @@ function renderDocInfo() {
   const info = $('#docInfo'); info.innerHTML = ''; info.hidden = !docMs;
   if (!docMs) return;
   const changed = docItems.filter(it => it.changed).length, fields = docMs.notes.filter(n => n.field).length;
+  const bad = docItems.filter(it => CD.noteIssues(it).some(x => x.lv === 'error')).length;
   info.append(el('div', { class: 'doc-name' }, icon('doc'), el('strong', { text: docMs.name })),
-    el('div', { class: 'muted small' }, `${docMs.notes.length} 条${docMs.kind === 'end' ? '尾注' : '脚注'} · 建议修改 ${changed} 条 · 已勾选采用 ${docUse.size} 条` + (fields ? ` · ${fields} 条含 Zotero/EndNote 域代码（默认不改，勾选后变为普通文字）` : '')),
+    el('div', { class: 'muted small' }, `${docMs.notes.length} 条${docMs.kind === 'end' ? '尾注' : '脚注'} · 建议修改 ${changed} 条 · 已勾选采用 ${docUse.size} 条`,
+      bad ? el('span', { class: 'bad-count' }, ` · ${bad} 条缺少信息或无法识别`) : null,
+      fields ? ` · ${fields} 条含 Zotero/EndNote 域代码（默认不改，勾选后变为普通文字）` : ''),
     el('div', { class: 'btns' },
+      bad ? el('button', { class: 'btn sm tinted', id: 'docLookup', onclick: () => lookupAll() }, '联网查找缺失信息') : null,
       el('button', { class: 'btn sm', onclick: () => { docItems.forEach(it => it.changed && docUse.add(it.n)); renderDocInfo(); renderResults(); } }, '全部采用'),
       el('button', { class: 'btn sm ghost', onclick: () => { docUse.clear(); renderDocInfo(); renderResults(); } }, '全部不采用'),
-      el('button', { class: 'btn sm ghost', id: 'docRerun', onclick: runDoc }, '重新检查'),
+      el('button', { class: 'btn sm ghost', id: 'docRerun', onclick: () => runDoc(true) }, '重新检查'),
       el('span', { class: 'muted tiny' }, '处理方式、再次引用略写等选项在设置中调整')));
 }
 function exportManuscript() {
@@ -489,10 +509,21 @@ docDrop.addEventListener('desktop-drop', async ev => { const p = (ev.detail.path
 $('#docIn').onchange = e => { loadManuscript(e.target.files[0]); e.target.value = ''; };
 ['dragenter', 'dragover'].forEach(ev => docDrop.addEventListener(ev, e => { e.preventDefault(); docDrop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach(ev => docDrop.addEventListener(ev, e => { e.preventDefault(); docDrop.classList.remove('over'); }));
+if (!D) {
+  const zone = () => [...document.querySelectorAll('[data-drop-fallback]')].find(x => x.offsetParent !== null);
+  document.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', e => {
+    if (e.defaultPrevented || !e.dataTransfer || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    const z = zone(), fs = [...e.dataTransfer.files];
+    if (z && z.id === 'docDrop') loadManuscript(fs.find(f => /\.docx$/i.test(f.name)) || fs[0]);
+    else if (z && z.id === 'drop') addFiles(fs);
+  });
+}
 docDrop.addEventListener('drop', e => loadManuscript([...e.dataTransfer.files].find(f => /\.docx$/i.test(f.name)) || e.dataTransfer.files[0]));
 $('#btGo').onclick = runBatch;
 $('#btSample').onclick = () => { $('#btIn').value = BT_SAMPLE; runBatch(); };
-$('#btClear').onclick = () => { $('#btIn').value = ''; pasteItems = []; renderResults(); };
+$('#btClear').onclick = () => { $('#btIn').value = ''; pasteItems = []; noteOver.paste.clear(); renderResults(); };
 $('#btIn').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') runBatch(); });
 
 /* ---------- 导入文件 ---------- */
@@ -555,9 +586,15 @@ function renderResults() {
 function renderPaste(box) {
   const list = noteItems(), isDoc = batchMode === 'doc';
   if (!list.length) { box.append(el('div', { class: 'empty' }, icon('doc'), isDoc ? '选择一份书稿后，这里会逐条列出脚注的检查结果。勾选的修改会写入导出的书稿。' : '粘贴脚注后点击“开始处理”。点击一条结果可查看原文对照与修改依据。')); $('#resStat').textContent = ''; return; }
-  let nParse = 0, nFix = 0, nAI = 0;
+  let nParse = 0, nFix = 0, nAI = 0, nBad = 0, nWarn = 0;
+  const issuesOf = new Map(list.map(it => [it, CD.noteIssues(it)]));
+  issuesOf.forEach(v => { if (v.some(x => x.lv === 'error')) nBad++; else if (v.length) nWarn++; });
+  if (nBad || nWarn) box.append(el('label', { class: 'only-issues' }, el('input', { type: 'checkbox', class: 'chk', checked: onlyIssues, onchange: e => { onlyIssues = e.target.checked; renderResults(); } }),
+    '只看有问题的', nBad ? el('span', { class: 'badge red' }, `缺少信息 ${nBad}`) : null, nWarn ? el('span', { class: 'badge orange' }, `待确认 ${nWarn}`) : null));
   for (const it of list) {
-    const row = el('div', { class: 'row' + (isDoc && it.changed && !docUse.has(it.n) ? ' skip' : '') });
+    const issues = issuesOf.get(it), isBad = issues.some(x => x.lv === 'error');
+    if (onlyIssues && !issues.length) continue;
+    const row = el('div', { class: 'row' + (isDoc && it.changed && !docUse.has(it.n) ? ' skip' : '') + (isBad ? ' bad' : '') });
     const note = isDoc ? docMs && docMs.notes[it.n - 1] : null;
     const nCell = el('div', { class: 'n' }, isDoc && it.changed
       ? el('label', { class: 'use', title: '采用这条修改' }, el('input', { type: 'checkbox', class: 'chk', checked: docUse.has(it.n), onchange: e => { if (e.target.checked) docUse.add(it.n); else docUse.delete(it.n); renderDocInfo(); renderResults(); } }), String(it.n))
@@ -566,11 +603,12 @@ function renderPaste(box) {
     const meta = el('div', { class: 'meta' });
     it.parts.forEach(p => {
       if (p.via === 'parse') { nParse++; if (p.parser === 'AI 拆解') nAI++; meta.append(el('span', { class: 'badge ' + (p.parser === 'AI 拆解' ? 'ai' : 'green') }, (p.short ? '略写 · ' : p.parser === 'AI 拆解' ? 'AI · ' : '') + T.TYPES[p.type].label)); }
-      else { nFix++; meta.append(el('span', { class: 'badge orange' }, p.changes.length ? `校对 ${p.changes.length} 处` : '未识别')); }
+      else { nFix++; meta.append(p.changes.length ? el('span', { class: 'badge orange' }, `校对 ${p.changes.length} 处`) : CD.looksCited(p.raw) ? el('span', { class: 'badge orange' }, '未识别') : el('span', { class: 'badge' }, '说明文字')); }
       const nw = (p.warns || []).filter(w => w.lv !== 'info').length + (p.notes || []).length;
       if (nw) meta.append(el('span', { class: 'badge' }, `需核对 ${nw}`));
     });
-    if (!it.changed) meta.append(el('span', { class: 'badge' }, '无需修改'));
+    if (!it.changed && !issues.length) meta.append(el('span', { class: 'badge' }, '无需修改'));
+    issues.forEach(x => meta.append(el('span', { class: 'badge ' + (x.lv === 'error' ? 'red' : 'orange'), title: x.r ? '依据：' + x.r : '' }, x.m)));
     if (note && note.field) meta.append(el('span', { class: 'badge orange', title: '改写后该脚注中的文献管理软件域代码会变为普通文字' }, '含域代码'));
     if (note && note.paras > 1) meta.append(el('span', { class: 'badge', title: '改写后多个段落会合并为一段' }, `${note.paras} 段`));
     meta.append(el('span', { class: 'spacer' }),
@@ -578,7 +616,10 @@ function renderPaste(box) {
       el('button', { class: 'btn ghost sm', onclick: () => copyRich(it.html, it.plain) }, '复制'));
     const pp = it.parts.find(p => p.via === 'parse');
     if (pp) meta.append(el('button', { class: 'btn ghost sm', onclick: () => loadIntoForm(pp.type, pp.data, pp.raw) }, '编辑'));
+    const fixRaw = isBad ? (it.parts.find(p => p.via === 'fix' && CD.guessTitle(p.raw)) || {}).raw : null;
+    if (fixRaw && !noteHint.has(fixRaw)) meta.append(el('button', { class: 'btn ghost sm', onclick: ev => lookupOne(fixRaw, ev.target) }, '联网查找'));
     row.append(meta);
+    if (fixRaw && noteHint.has(fixRaw)) row.append(hintBox(fixRaw));
     const det = el('div', { class: 'detail' });
     det.append(el('div', { class: 'diff', html: diffHTML(it.input.replace(/^(?:注\s*)?[\[［〔【(（]?\s*\d{1,4}\s*[\]］〕】)）.．、]?\s*/, ''), it.plain) }));
     const ul = el('ul');
@@ -591,7 +632,44 @@ function renderPaste(box) {
     if (ul.children.length) det.append(ul);
     row.append(det); box.append(row);
   }
-  $('#resStat').textContent = `${list.length} 条 · 识别 ${nParse}${nAI ? '（AI ' + nAI + '）' : ''} · 校对 ${nFix}`;
+  $('#resStat').textContent = `${list.length} 条 · 识别 ${nParse}${nAI ? '（AI ' + nAI + '）' : ''} · 校对 ${nFix}` + (nBad ? ` · 缺少信息 ${nBad}` : '');
+}
+
+/* ---------- 联网查找缺少信息的脚注 ---------- */
+async function findHint(raw) {
+  const g = CD.guessTitle(raw); if (!g) return null;
+  try {
+    const hit = await ON.lookup(g.title, g.author, '');
+    if (!hit) return { none: true };
+    const r = ON.hitToResult(hit, '联网查找（' + hit.source + '）');
+    r.data.lead = X.stripLead(X.stripNumber(raw).body).lead || '';
+    return r;
+  } catch (e) { return { error: e.message || '网络不可用' }; }
+}
+async function lookupOne(raw, btn) {
+  if (btn) spinOn(btn, '查找中');
+  noteHint.set(raw, await findHint(raw));
+  renderResults();
+}
+async function lookupAll() {
+  const raws = [...new Set(noteItems().filter(it => CD.noteIssues(it).some(x => x.lv === 'error')).flatMap(it => it.parts.filter(p => p.via === 'fix' && CD.guessTitle(p.raw)).map(p => p.raw)))].filter(r => !noteHint.has(r));
+  if (!raws.length) return toast('没有可查找的条目');
+  const btn = $('#docLookup'); if (btn) spinOn(btn, '查找中');
+  let done = 0, found = 0;
+  await pool(raws, 2, async raw => { const h = await findHint(raw); noteHint.set(raw, h); if (h && h.data) found++; done++; $('#resStat').textContent = `联网查找 ${done}/${raws.length}`; });
+  renderDocInfo(); renderResults();
+  toast(found ? `找到 ${found} 条可能的完整信息，请逐条核对后采用` : '没有找到可靠的匹配，请人工补充');
+}
+function hintBox(raw) {
+  const h = noteHint.get(raw);
+  if (!h || h.none) return el('div', { class: 'hint-box miss' }, '联网没有找到可靠的匹配（中文期刊收录有限），请人工补充出处。');
+  if (h.error) return el('div', { class: 'hint-box miss' }, '联网查找失败：' + h.error);
+  const r = T.formatCitation(h.type, h.data, opts());
+  return el('div', { class: 'hint-box' }, el('span', { class: 'muted small' }, '可能是：'), el('span', { class: 't', html: r.html }),
+    el('div', { class: 'btns' },
+      el('button', { class: 'btn tinted sm', onclick: () => { noteOver[batchMode === 'doc' ? 'doc' : 'paste'].set(raw, h); if (batchMode === 'doc') { noteItems().forEach(it => { if (it.parts.some(p => p.raw === raw)) forceUse.add(it.n); }); runDoc(true); } else runBatch(); } }, '采用'),
+      el('button', { class: 'btn ghost sm', onclick: () => loadIntoForm(h.type, h.data, raw) }, '编辑后使用'),
+      el('span', { class: 'muted tiny' }, h.via)));
 }
 function renderFiles(box) {
   if (!fileItems.length) { box.append(el('div', { class: 'empty' }, icon('tray'), '导入的文献会在这里生成引注。')); $('#resStat').textContent = ''; return; }
@@ -737,9 +815,15 @@ async function attachFiles(e, paths) {
 }
 async function renameFiles(entries) {
   let n = 0;
-  for (const e of entries) for (const f of e.files) {
-    const r = await D.files.rename({ dir: libDir(), rel: f.rel, name: makeFileName(e) });
-    if (!r.error && r.rel !== f.rel) { f.rel = r.rel; n++; }
+  for (const e of entries) {
+    for (const f of e.files) {
+      const r = await D.files.rename({ dir: libDir(), rel: f.rel, name: makeFileName(e) });
+      if (!r.error && r.rel !== f.rel) { f.rel = r.rel; n++; }
+    }
+    if (e.note && e.note.rel) {
+      const r = await D.files.rename({ dir: libDir(), rel: e.note.rel, name: noteName(e) });
+      if (!r.error && r.rel !== e.note.rel) { e.note.rel = r.rel; n++; }
+    }
   }
   saveLib(); renderLibrary(); return n;
 }
@@ -750,10 +834,10 @@ async function removeAttachment(e, f) {
 }
 async function deleteEntries(list) {
   if (!list.length) return;
-  const nf = list.reduce((a, e) => a + (e.files || []).length, 0);
+  const nf = list.reduce((a, e) => a + (e.files || []).length + (D && e.note && e.note.rel ? 1 : 0), 0);
   const bin = D && D.platform === 'darwin' ? '废纸篓' : '回收站';
-  if (!(await ask(`删除 ${list.length} 条文献？` + (nf ? `\n其中的 ${nf} 个附件会移到${bin}，可从${bin}恢复。` : '')))) return;
-  if (D) for (const e of list) for (const f of e.files || []) await D.files.trash({ dir: libDir(), rel: f.rel });
+  if (!(await ask(`删除 ${list.length} 条文献？` + (nf ? `\n其中的 ${nf} 个附件和笔记文件会移到${bin}，可从${bin}恢复。` : '')))) return;
+  if (D) for (const e of list) { for (const f of e.files || []) await D.files.trash({ dir: libDir(), rel: f.rel }); if (e.note && e.note.rel) await D.files.trash({ dir: libDir(), rel: e.note.rel }); }
   const ids = new Set(list.map(e => e.id));
   lib = lib.filter(e => !ids.has(e.id)); ids.forEach(id => { sel.delete(id); openFiles.delete(id); });
   if (ids.has(editingLibId)) { editingLibId = null; updateSaveBtn(); }
@@ -767,7 +851,7 @@ function libMatches(e) {
   if (!libQuery) return true;
   const q = libQuery.toLowerCase();
   return U.toPlain(T.formatCitation(e.type, e.data, opts()).text).toLowerCase().includes(q) || (e.files || []).some(f => f.rel.toLowerCase().includes(q))
-    || tagsOf(e).some(t => t.toLowerCase().includes(q)) || String(e.memo || '').toLowerCase().includes(q);
+    || tagsOf(e).some(t => t.toLowerCase().includes(q)) || String(e.memo || '').toLowerCase().includes(q) || String(e.notePrev || e.noteText || '').toLowerCase().includes(q);
 }
 function renderTagFilter() {
   const tags = allTags(), box = $('#libTag');
@@ -814,12 +898,15 @@ function libRow(e, exists) {
     tagsOf(e).map(t => el('button', { class: 'tag' + (t === libTag ? ' on' : ''), title: '只看这个标签', onclick: () => { libTag = t === libTag ? '' : t; sel.clear(); renderLibrary(); } }, t)));
   if (D) meta.append(el('button', { class: 'badge' + (e.files.length ? ' blue' : ''), style: 'border:0;cursor:pointer', onclick: () => { if (openFiles.has(e.id)) openFiles.delete(e.id); else openFiles.add(e.id); renderLibrary(); } }, icon('clip'), e.files.length ? `附件 ${e.files.length}` : '添加附件'));
   meta.append(el('span', { class: 'spacer' }),
-    el('button', { class: 'btn ghost sm', onclick: () => { if (openMeta.has(e.id)) openMeta.delete(e.id); else openMeta.add(e.id); renderLibrary(); } }, '标签 / 备注'),
+    el('button', { class: 'btn ghost sm', onclick: () => { if (openMeta.has(e.id)) openMeta.delete(e.id); else openMeta.add(e.id); renderLibrary(); } }, '标签'),
+    el('button', { class: 'btn ghost sm' + (hasNote(e) ? ' has-note' : ''), title: hasNote(e) ? '打开笔记' : '新建笔记', onclick: () => openNote(e) }, hasNote(e) ? '笔记 ●' : '笔记'),
     el('button', { class: 'btn ghost sm', onclick: () => copyRich(r.html, r.plain) }, '复制'),
     el('button', { class: 'btn ghost sm', onclick: () => loadIntoForm(e.type, e.data, '', e.id) }, '编辑'),
     el('button', { class: 'btn ghost sm danger', onclick: () => deleteEntries([e]) }, '删除'));
-  const body = el('div', { style: 'min-width:0' }, el('div', { class: 't', html: r.html }), e.memo ? el('div', { class: 'memo', text: e.memo }) : null, meta);
+  const prev = notePreview(e);
+  const body = el('div', { style: 'min-width:0' }, el('div', { class: 't', html: r.html }), prev && !openNotes.has(e.id) ? el('div', { class: 'memo', text: prev }) : null, meta);
   if (openMeta.has(e.id)) body.append(metaPanel(e));
+  if (openNotes.has(e.id)) body.append(notePanel(e));
   if (D && openFiles.has(e.id)) body.append(filesPanel(e, exists));
   const row = el('div', { class: 'row lib-row' + (sel.has(e.id) ? ' sel' : '') }, el('div', { class: 'cb' }, cb), body);
   if (D) {
@@ -837,15 +924,106 @@ function libRow(e, exists) {
 }
 function metaPanel(e) {
   const tagIn = el('input', { type: 'text', list: 'tagList', placeholder: '多个标签用逗号分隔，如：毕业论文，行政法', spellcheck: 'false' }); tagIn.value = tagsOf(e).join('，');
-  const memo = el('textarea', { rows: 2, placeholder: '备注只保存在文献库中，不会出现在引注里' }); memo.value = e.memo || '';
-  const save = () => { e.tags = [...new Set(tagIn.value.split(/[,，;；、\n]+/).map(x => x.trim()).filter(Boolean))]; e.memo = memo.value.trim(); saveLib(); };
-  tagIn.onchange = save; memo.onchange = save;
+  const save = () => { e.tags = [...new Set(tagIn.value.split(/[,，;；、\n]+/).map(x => x.trim()).filter(Boolean))]; saveLib(); };
+  tagIn.onchange = save;
   tagIn.onkeydown = ev => { if (ev.key === 'Enter') { save(); openMeta.delete(e.id); renderLibrary(); } };
   return el('div', { class: 'meta-panel' },
     el('label', {}, el('span', { class: 'lab' }, '标签'), tagIn),
-    el('label', {}, el('span', { class: 'lab' }, '备注'), memo),
     el('div', { class: 'btns' }, el('button', { class: 'btn tinted sm', onclick: () => { save(); openMeta.delete(e.id); renderLibrary(); } }, '完成')));
 }
+
+/* ---------- 笔记（Markdown）：桌面版为库目录中的 .md 文件，网页版保存在文献库中 ---------- */
+const openNotes = new Set();          // 在本程序中展开编辑的笔记
+const extNotes = new Set();           // 用外部应用打开过的笔记（回到本程序时刷新摘要）
+const hasNote = e => !!((e.note && e.note.rel) || e.noteText || e.memo);
+const noteName = e => (S.noteDir || '笔记') + '/' + makeFileName(e);
+function noteSummary(md) {
+  return String(md || '').split(/\n/).map(l => l.trim()).filter(l => l && !/^#{1,6}\s|^>\s?|^---+$/.test(l)).map(l => l.replace(/^(?:[-*+]|\d+[.)])\s+/, '')).join('；').replace(/[*_`]/g, '').slice(0, 160);
+}
+const notePreview = e => e.notePrev || noteSummary(e.noteText) || e.memo || '';
+function noteTemplate(e) {
+  const r = T.formatCitation(e.type, e.data, opts());
+  const title = U.stripBook(e.data.title || e.data.name || e.data.caseName || '') || '笔记';
+  return `# ${title}\n\n> ${r.plain}\n\n` + (e.memo ? e.memo + '\n' : '');
+}
+async function ensureNoteFile(e) {
+  if (e.note && e.note.rel) return e.note.rel;
+  const r = await D.files.noteCreate({ dir: libDir(), name: noteName(e), content: e.noteText || noteTemplate(e) });
+  if (r.error) { toast('无法创建笔记：' + r.error); return null; }
+  e.note = { rel: r.rel }; e.notePrev = noteSummary(e.noteText || noteTemplate(e)); delete e.memo; delete e.noteText; saveLib();
+  return r.rel;
+}
+async function openNote(e) {
+  if (D && S.noteOpen === 'system') {
+    const rel = await ensureNoteFile(e); if (!rel) return;
+    const err = await D.files.open({ dir: libDir(), rel });
+    if (err) toast('无法打开：' + err); else extNotes.add(e.id);
+    renderLibrary(); return;
+  }
+  if (openNotes.has(e.id)) openNotes.delete(e.id); else openNotes.add(e.id);
+  renderLibrary();
+}
+/** 极简 Markdown 预览：标题、引用、列表、粗体、斜体、行内代码、链接 */
+function mdHTML(md) {
+  const inline = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const out = []; let list = null;
+  const close = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+  for (const line of String(md || '').split(/\n/)) {
+    let m;
+    if ((m = line.match(/^(#{1,6})\s+(.*)$/))) { close(); out.push(`<h${Math.min(6, m[1].length + 2)}>${inline(m[2])}</h${Math.min(6, m[1].length + 2)}>`); }
+    else if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; } out.push('<li>' + inline(m[1]) + '</li>'); }
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; } out.push('<li>' + inline(m[1]) + '</li>'); }
+    else if ((m = line.match(/^>\s?(.*)$/))) { close(); out.push('<blockquote>' + inline(m[1]) + '</blockquote>'); }
+    else if (!line.trim()) close();
+    else { close(); out.push('<p>' + inline(line) + '</p>'); }
+  }
+  close();
+  return out.join('');
+}
+function notePanel(e) {
+  const ta = el('textarea', { class: 'note-ta', rows: 9, spellcheck: 'false', placeholder: '用 Markdown 写笔记：# 标题、- 列表、**加粗**、> 引用' });
+  const view = el('div', { class: 'note-view' });
+  const state = el('span', { class: 'muted tiny' });
+  let timer = null, loaded = false, mode = 'edit';
+  const save = async () => {
+    clearTimeout(timer); timer = null;
+    const text = ta.value;
+    if (D) {
+      const rel = (e.note && e.note.rel) || await ensureNoteFile(e); if (!rel) return;
+      const r = await D.files.noteWrite({ dir: libDir(), rel, content: text });
+      state.textContent = r.error ? '保存失败：' + r.error : '已保存';
+    } else { e.noteText = text; delete e.memo; state.textContent = '已保存'; }
+    e.notePrev = noteSummary(text); saveLib();
+  };
+  ta.oninput = () => { state.textContent = '正在编辑…'; clearTimeout(timer); timer = setTimeout(save, 600); };
+  ta.onkeydown = ev => { if ((ev.metaKey || ev.ctrlKey) && ev.key === 's') { ev.preventDefault(); save(); } };
+  const toggle = el('button', { class: 'btn ghost sm', onclick: () => { mode = mode === 'edit' ? 'view' : 'edit'; ta.hidden = mode !== 'edit'; view.hidden = mode === 'edit'; view.innerHTML = mdHTML(ta.value); toggle.textContent = mode === 'edit' ? '预览' : '编辑'; } }, '预览');
+  view.hidden = true;
+  (async () => {
+    if (D && e.note && e.note.rel) {
+      try { ta.value = await D.files.noteRead({ dir: libDir(), rel: e.note.rel }); }
+      catch (err) { ta.value = noteTemplate(e); state.textContent = String(err).includes('不存在') ? '笔记文件不存在，编辑后会重新创建' : String(err); }
+    } else ta.value = e.noteText || noteTemplate(e);
+    loaded = true; if (!ta.value.trim()) ta.value = noteTemplate(e);
+  })();
+  const btns = [toggle];
+  if (D) btns.push(
+    el('button', { class: 'btn ghost sm', onclick: async () => { if (timer) await save(); const rel = await ensureNoteFile(e); if (!rel) return; await save(); const err = await D.files.open({ dir: libDir(), rel }); if (err) toast('无法打开：' + err); else { extNotes.add(e.id); openNotes.delete(e.id); renderLibrary(); } } }, '用默认应用打开'),
+    el('button', { class: 'btn ghost sm', onclick: async () => { const rel = await ensureNoteFile(e); if (rel) D.files.reveal({ dir: libDir(), rel }); } }, D.platform === 'darwin' ? '在访达中显示' : '在文件夹中显示'));
+  return el('div', { class: 'note-panel' }, ta, view,
+    el('div', { class: 'btns' }, el('button', { class: 'btn tinted sm', onclick: async () => { if (loaded && timer) await save(); openNotes.delete(e.id); renderLibrary(); } }, '完成'), ...btns, el('span', { class: 'spacer' }), state));
+}
+// 用外部应用编辑后回到本程序：刷新笔记摘要
+window.addEventListener('focus', async () => {
+  if (!D || !extNotes.size) return;
+  let changed = false;
+  for (const id of extNotes) {
+    const e = lib.find(x => x.id === id); if (!e || !e.note) continue;
+    try { const p = noteSummary(await D.files.noteRead({ dir: libDir(), rel: e.note.rel })); if (p !== e.notePrev) { e.notePrev = p; changed = true; } } catch (err) { /* 忽略 */ }
+  }
+  if (changed) { saveLib(); renderLibrary(); }
+});
 
 /* ---------- 查找与合并重复条目 ---------- */
 const normTitle = s => String(s || '').toLowerCase().replace(/<[^>]+>/g, '').replace(/[\s\p{P}\p{S}]/gu, '');
@@ -869,7 +1047,7 @@ function findDups() {
   items.forEach(x => { const r = find(x.e.id); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(x.e); });
   return [...groups.values()].filter(g => g.length > 1);
 }
-const fullness = e => Object.values(e.data || {}).filter(v => U.clean(String(v || ''))).length + (e.files || []).length;
+const fullness = e => Object.values(e.data || {}).filter(v => U.clean(String(v || ''))).length + (e.files || []).length + (hasNote(e) ? 1 : 0);
 const pickBase = g => g.slice().sort((a, b) => fullness(b) - fullness(a) || (a.t || 0) - (b.t || 0))[0];
 function mergeEntries(g) {
   const base = pickBase(g);
@@ -879,10 +1057,12 @@ function mergeEntries(g) {
     base.files.push(...(e.files || []));
     tagsOf(e).forEach(t => addTag(base, t));
     if (e.memo && e.memo !== base.memo) base.memo = [base.memo, e.memo].filter(Boolean).join('\n');
+    if (!base.note && e.note) { base.note = e.note; base.notePrev = e.notePrev; }
+    if (e.noteText) base.noteText = [base.noteText, e.noteText].filter(Boolean).join('\n\n');
     if (!base.doi && e.doi) base.doi = e.doi;
   }
   const gone = new Set(g.filter(e => e !== base).map(e => e.id));
-  lib = lib.filter(e => !gone.has(e.id)); gone.forEach(id => { sel.delete(id); openFiles.delete(id); openMeta.delete(id); });
+  lib = lib.filter(e => !gone.has(e.id)); gone.forEach(id => { sel.delete(id); openFiles.delete(id); openMeta.delete(id); openNotes.delete(id); });
   if (gone.has(editingLibId)) { editingLibId = null; updateSaveBtn(); }
   saveLib(); renderLibrary(); toast(`已合并为 1 条`);
 }
@@ -948,12 +1128,12 @@ function renderBibOpts() {
     return el('label', { class: 'opt' }, el('span', {}, label), el('select', { class: 'sm', onchange: ev => { S[k] = k === 'bibRestart' ? ev.target.value === '1' : ev.target.value; saveSet(); renderBib(); } },
       choices.map(([v, t]) => el('option', { value: v, selected: cur === v }, t))));
   };
-  box.append(
+  box.append(...[
     pick('bibGroup', '分组', [['lang', '按语种'], ['cat', '按文献类别'], ['none', '不分组']]),
     pick('bibSort', '排序', [['name', '作者拼音 / 字母'], ['year', '发表时间']]),
     pick('bibNum', '编号', E.NUM_STYLES),
     pick('bibRestart', '编号方式', [['0', '连续编号'], ['1', '每组重新编号']], S.bibNum === 'none' || S.bibGroup === 'none'),
-    pick('bibHead', '分组标题', [['plain', '中文文献'], ['cn', '一、中文文献'], ['none', '不显示']], S.bibGroup === 'none'));
+    pick('bibHead', '分组标题', [['plain', '中文文献'], ['cn', '一、中文文献'], ['none', '不显示']], S.bibGroup === 'none')].filter(Boolean));
 }
 function renderBib() {
   const src = bibSrc();
@@ -1008,7 +1188,7 @@ $('#libImport').onchange = async e => {
     (Array.isArray(j) ? j : j.items || []).forEach(x => {
       if (!x || !T.TYPES[x.type]) return;
       const en = addToLib(x.type, x.data, true);
-      if (en) { if (D && Array.isArray(x.files)) en.files = x.files; if (Array.isArray(x.tags)) en.tags = x.tags.map(String); if (x.memo) en.memo = String(x.memo); if (x.doi) en.doi = String(x.doi); n++; }
+      if (en) { if (D && Array.isArray(x.files)) en.files = x.files; if (Array.isArray(x.tags)) en.tags = x.tags.map(String); if (x.memo) en.memo = String(x.memo); if (x.doi) en.doi = String(x.doi); if (x.noteText) en.noteText = String(x.noteText); if (D && x.note && x.note.rel) { en.note = { rel: String(x.note.rel) }; en.notePrev = x.notePrev || ''; } n++; }
     });
     saveLib(); renderLibrary(); toast(`已导入 ${n} 条`);
   } catch (err) { toast('文件格式不正确'); }

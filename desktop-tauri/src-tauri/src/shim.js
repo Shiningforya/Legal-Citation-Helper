@@ -48,15 +48,22 @@
       trash: a => inv('file_trash', { a }),
       exists: a => inv('file_exists', { a }),   // 异步
       move: a => inv('file_move', { a }),
+      noteCreate: a => inv('note_create', { a }),
+      noteWrite: a => inv('note_write', { a }),
+      noteRead: a => inv('note_read', { a }),
     },
   };
 
   // 系统拖放：把文件路径交给鼠标下方带 data-drop 属性的元素
+  // macOS 上 wry 给出的坐标已是逻辑点（虽标为物理像素），不能再除以缩放比例；Windows 上为物理像素
   let cur = null;
   const at = pos => {
-    const dpr = window.devicePixelRatio || 1;
-    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
-    return el && el.closest('[data-drop]');
+    const k = INIT.platform === 'darwin' ? 1 : (window.devicePixelRatio || 1);
+    const el = document.elementFromPoint(pos.x / k, pos.y / k);
+    const hit = el && el.closest('[data-drop]');
+    if (hit) return hit;
+    // 没有落在目标上时，交给当前页面上可见的拖放区（批量页的“导入文件”“检查书稿”）
+    return [...document.querySelectorAll('[data-drop-fallback]')].find(x => x.offsetParent !== null) || null;
   };
   const mark = t => {
     if (t === cur) return;

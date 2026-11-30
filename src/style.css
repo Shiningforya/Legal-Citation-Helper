@@ -215,12 +215,12 @@ mark { background: rgba(255, 204, 0, .35); color: inherit; border-radius: 2px; }
 /* ---------- 设置面板 ---------- */
 .sheet-bg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .32); display: none; align-items: center; justify-content: center; padding: 20px; animation: fade .2s; }
 .sheet-bg.on { display: flex; }
-.sheet { width: min(600px, 100%); max-height: min(780px, calc(100vh - 40px)); background: var(--bg); border-radius: 20px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; overflow: hidden; }
+.sheet { width: min(600px, 100%); height: min(780px, calc(100vh - 40px)); background: var(--bg); border-radius: 20px; box-shadow: var(--shadow-pop); display: flex; flex-direction: column; overflow: hidden; }
 .sheet-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 14px 16px 10px; }
 .sheet-head h2 { margin: 0; font: 600 17px/1.2 var(--display); text-align: center; }
 .sheet-head .btn { justify-self: end; }
 .sheet-tabs { display: flex; justify-content: center; padding-bottom: 12px; }
-.sheet-body { overflow: auto; padding: 0 20px 24px; }
+.sheet-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 0 20px 24px; }
 .group-title { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .02em; margin: 18px 4px 6px; }
 .group { background: var(--surface); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); }
 .cell { display: flex; align-items: center; gap: 12px; padding: 11px 14px; min-height: 46px; font-size: 14.5px; }
@@ -263,7 +263,7 @@ footer { color: var(--muted); font-size: 12px; padding: 0 0 40px; line-height: 1
   .tabbar button[aria-selected="true"] { color: var(--accent); }
   .toast { bottom: calc(80px + env(safe-area-inset-bottom)); }
   .sheet-bg { padding: 0; align-items: flex-end; }
-  .sheet { border-radius: 16px 16px 0 0; max-height: 92vh; width: 100%; }
+  .sheet { border-radius: 16px 16px 0 0; height: 92vh; width: 100%; }
   .cell { flex-wrap: wrap; }
   .cell > .lab { min-width: 0; width: 100%; font-size: 13px; color: var(--muted); }
 }
@@ -351,3 +351,27 @@ span.tag { cursor: default; }
   .lib-tools { flex-wrap: wrap; gap: 10px; }
   .row .n label.use { flex-direction: column; }
 }
+
+/* ---------- 3.2：脚注问题提示 ---------- */
+.row.bad { background: var(--red-soft); box-shadow: inset 3px 0 0 var(--red); }
+.row.bad:hover { background: var(--red-soft); }
+.row.bad .t { color: var(--ink); }
+.bad-count { color: var(--red); font-weight: 600; }
+.only-issues { display: flex; align-items: center; gap: 8px; font-size: 13.5px; padding: 4px 8px 10px; cursor: pointer; }
+.hint-box { grid-column: 2; margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 .5px var(--sep); display: grid; gap: 6px; }
+.hint-box .t { font: 15px/1.75 var(--serif); }
+.hint-box.miss { color: var(--muted); font-size: 13px; }
+.lib-row .hint-box { grid-column: auto; }
+
+/* ---------- 3.2：笔记 ---------- */
+.btn.has-note { color: var(--orange); }
+.note-panel { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); display: grid; gap: 8px; }
+.note-ta { min-height: 180px; font: 13.5px/1.65 ui-monospace, "SF Mono", Menlo, Consolas, monospace; resize: vertical; }
+.note-view { min-height: 120px; padding: 6px 4px; font-size: 14.5px; line-height: 1.7; }
+.note-view h3, .note-view h4, .note-view h5, .note-view h6 { margin: 10px 0 4px; font-weight: 600; }
+.note-view h3 { font-size: 17px; } .note-view h4 { font-size: 15.5px; }
+.note-view p { margin: 0 0 6px; }
+.note-view blockquote { margin: 4px 0 8px; padding: 2px 0 2px 12px; border-left: 3px solid var(--sep); color: var(--muted); font-family: var(--serif); }
+.note-view ul, .note-view ol { margin: 0 0 6px; padding-left: 22px; }
+.note-view code { font: 12.5px ui-monospace, Menlo, monospace; background: var(--fill-2); padding: 1px 5px; border-radius: 5px; }
+.note-panel .btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
