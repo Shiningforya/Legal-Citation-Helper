@@ -4,7 +4,7 @@
 (function () {
 'use strict';
 const ON = window.CiteOnline;
-const U = window.CiteUtil, P = window.CitePeople, T = window.CiteTypes, X = window.CiteParse, F = window.CiteFiles, AI = window.CiteAI, E = window.CiteExport, CD = window.CiteDoc;
+const U = window.CiteUtil, P = window.CitePeople, T = window.CiteTypes, X = window.CiteParse, F = window.CiteFiles, AI = window.CiteAI, E = window.CiteExport, CD = window.CiteDoc, SY = window.CiteSync;
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const el = (tag, attrs, ...kids) => {
@@ -49,7 +49,11 @@ const FMT_SETTINGS = [
 ];
 const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle: 'title', ibid: true, cnKeep: '2', enKeep: '1', aiProvider: '', aiBase: '', aiModel: '', aiRemember: false,
   theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: false, bibHead: 'plain',
-  onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记' });
+  onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记',
+  libInFolder: false, davOn: false, davServer: '', davUser: '', davFolder: '法学引注助手', davEntries: true, davNotes: true, davFiles: false, davSettings: false, davAuto: 'off' });
+// 可同步的设置（不含本机路径、AI 与同步本身的设置）
+const SYNC_SET_KEYS = ['noteStyle', 'stripPRC', 'cnTruncate', 'cnKeep', 'enTruncate', 'enKeep', 'enJournalStyle', 'titleCase', 'expandAbbr', 'shortStyle', 'ibid',
+  'theme', 'btMode', 'btRecite', 'btKeepNum', 'btStart', 'onlineCheck', 'bibGroup', 'bibSort', 'bibNum', 'bibRestart', 'bibHead', 'nameTpl', 'importMode', 'renameOnImport', 'autoRename', 'noteOpen', 'noteDir'];
 const GEN_SETTINGS = [
   { group: '外观', items: [{ k: 'theme', l: '外观', opts: [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']] }] },
   { group: '批量处理', items: [
@@ -65,7 +69,7 @@ const GEN_SETTINGS = [
 ];
 let S = Object.assign({}, DEF_SET, store.get('settings', {}));
 const opts = () => Object.assign({}, S, { cnKeep: +S.cnKeep, enKeep: +S.enKeep });
-const saveSet = () => store.set('settings', S);
+const saveSet = quiet => { store.set('settings', S); if (quiet !== true) store.set('setMt', Date.now()); };
 function aiKey() { if (D) return D.getSecret('aikey'); return S.aiRemember ? store.get('aikey', '') : sess.get('aikey'); }
 function setAiKey(v) { if (D) { D.setSecret('aikey', v); return; } if (S.aiRemember) { store.set('aikey', v); } else { store.del('aikey'); sess.set('aikey', v); } }
 function aiCfg() {
@@ -144,6 +148,7 @@ function libSettings() {
       toast(bad ? `${bad} 个附件未能移动` : '附件已移动到新目录');
     }
     S.libDir = p; saveSet(); pathText.textContent = p; renderLibrary();
+    if (S.libInFolder) libFileSync();
   };
   return [
     el('div', { class: 'group-title', text: '文献管理' }),
@@ -163,7 +168,50 @@ function libSettings() {
       cellFor({ k: 'noteOpen', l: '打开笔记', opts: [['app', '在本程序中编辑'], ['system', '用系统默认的 Markdown 应用打开']] }, onSettingChange),
       el('div', { class: 'cell' }, el('span', { class: 'lab' }, '笔记文件夹'), el('div', { class: 'grow' }, noteDirIn))),
     el('p', { class: 'group-note', text: '每条文献的笔记是一个 .md 文件，保存在本地库目录的笔记文件夹中，文件名与附件命名格式一致。' }),
+    ...syncSettings(),
   ];
+}
+/* 桌面版：同步设置（WebDAV、库目录中的数据文件） */
+function syncSettings() {
+  const field = (k, ph, type) => { const i = el('input', { type: type || 'text', placeholder: ph || '', spellcheck: 'false', autocomplete: 'off', onchange: e => { S[k] = e.target.value.trim(); saveSet(true); updateSyncBtn(); } }); i.value = S[k] || ''; return i; };
+  const passIn = el('input', { type: 'password', placeholder: '应用密码', autocomplete: 'off', oninput: e => D.setSecret('davpass', e.target.value) }); passIn.value = D.getSecret('davpass') || '';
+  const res = el('span', { class: 'test-res muted' });
+  const info = el('div', { class: 'muted small', id: 'syncInfo', text: syncInfoText() });
+  const sw = (k, l, note, dis) => { const c = cellFor({ k, l, check: true, note }, () => { renderSettings(); updateSyncBtn(); }); if (dis) { c.classList.add('disabled'); c.querySelector('input').disabled = true; } return c; };
+  const testBtn = el('button', { class: 'btn tinted sm', onclick: async () => {
+    testBtn.disabled = true; res.style.color = ''; res.textContent = '正在连接…';
+    try { await SY.davTest(davCtx(), davCfg()); res.style.color = 'var(--green)'; res.textContent = '连接成功'; }
+    catch (e) { res.style.color = 'var(--red)'; res.textContent = e.message; }
+    testBtn.disabled = false;
+  } }, '测试连接');
+  const nowBtn = el('button', { class: 'btn filled sm', onclick: () => runSync(true) }, '立即同步');
+  const out = [
+    el('div', { class: 'group-title', text: '同步' }),
+    el('div', { class: 'group' }, cellFor({ k: 'libInFolder', l: '把文献库数据也保存在本地库目录中', check: true, note: '用坚果云、iCloud、群晖等同步盘同步整个库目录时开启' }, k => { if (S.libInFolder) libFileSync(true); })),
+    el('p', { class: 'group-note', text: `开启后，条目、标签等数据会同时写入库目录中的“法学引注助手-文献库.json”。另一台电脑把库目录设为同一个同步文件夹即可共用；同步盘产生的冲突副本会在打开程序时自动合并。` }),
+    el('div', { class: 'group' },
+      cellFor({ k: 'davOn', l: '使用 WebDAV 同步', check: true, note: '坚果云、群晖 / 威联通 NAS、Nextcloud 等' }, () => { renderSettings(); updateSyncBtn(); setupAutoSync(); }),
+      ...(S.davOn ? [
+        el('div', { class: 'cell' }, el('span', { class: 'lab' }, '服务器地址'), el('div', { class: 'grow' }, field('davServer', 'https://dav.jianguoyun.com/dav/'))),
+        el('div', { class: 'cell' }, el('span', { class: 'lab' }, '账号'), el('div', { class: 'grow' }, field('davUser', '坚果云为登录邮箱'))),
+        el('div', { class: 'cell' }, el('span', { class: 'lab' }, '密码'), el('div', { class: 'grow' }, passIn)),
+        el('div', { class: 'cell' }, el('span', { class: 'lab' }, '远程文件夹'), el('div', { class: 'grow' }, field('davFolder', '法学引注助手'))),
+        el('div', { class: 'cell' }, testBtn, res),
+      ] : [])),
+    S.davOn ? el('p', { class: 'group-note', text: '坚果云：在网页版“账户信息 → 安全选项 → 第三方应用管理”中添加应用，生成应用密码，填在上面（不是登录密码）。密码保存在系统钥匙串 / 凭据管理器中。' }) : null,
+    ...(S.davOn ? [
+      el('div', { class: 'group-title', text: '同步内容' }),
+      el('div', { class: 'group' },
+        sw('davEntries', '条目', '文献信息、标签'),
+        sw('davNotes', '笔记', 'Markdown 笔记文件', !S.davEntries),
+        sw('davFiles', '附件', 'PDF 等文件，可能较大', !S.davEntries),
+        sw('davSettings', '设置', '引注格式、命名格式等；不含 API 密钥和本机路径'),
+        cellFor({ k: 'davAuto', l: '自动同步', opts: [['off', '不自动同步'], ['start', '打开程序时'], ['10', '打开时及每 10 分钟'], ['30', '打开时及每 30 分钟']] }, () => setupAutoSync())),
+      el('div', { class: 'group' }, el('div', { class: 'cell col' }, el('div', { class: 'btns' }, nowBtn), info)),
+      el('p', { class: 'group-note', text: '同一条目在两台电脑上都修改过时，以较晚的修改为准；同一个文件两边都改过时，保留本机版本，云端版本另存为“冲突副本”。删除的条目与附件会同步删除，本机文件移到废纸篓 / 回收站。' }),
+    ] : []),
+  ];
+  return out.filter(Boolean);
 }
 function openSettings(tab) { setTab = tab || setTab; renderSettings(); $('#sheetBg').classList.add('on'); }
 function closeSettings() { $('#sheetBg').classList.remove('on'); updateAIButtons(); }
@@ -768,7 +816,21 @@ const tagsOf = e => (Array.isArray(e.tags) ? e.tags : []);
 function addTag(e, t) { t = String(t || '').trim(); if (!t) return; if (!Array.isArray(e.tags)) e.tags = []; if (!e.tags.includes(t)) e.tags.push(t); }
 function allTags() { const m = new Map(); lib.forEach(e => tagsOf(e).forEach(t => m.set(t, (m.get(t) || 0) + 1))); return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'zh')); }
 const libKey = (type, data) => type + '|' + U.toPlain(T.formatCitation(type, Object.assign({}, data, { lead: '', page: '', pin: '', note: '' }), opts()).text);
-function saveLib() { store.set('library', lib); updateLibCount(); existsKey = ''; }
+let tombs = store.get('tombs', {});   // 删除记录：id → 删除时间（供同步使用）
+const entrySig = e => JSON.stringify(Object.assign({}, e, { mt: undefined }));
+let libSnap = new Map(lib.map(e => [e.id, entrySig(e)]));
+/** 保存文献库；记录被修改条目的修改时间与被删除条目（同步合并时 quiet 为真，不算作本机修改） */
+function saveLib(opt) {
+  const quiet = opt && opt.quiet;
+  if (!quiet) {
+    const now = Date.now(), ids = new Set();
+    for (const e of lib) { ids.add(e.id); if (libSnap.get(e.id) !== entrySig(e)) e.mt = now; }
+    for (const id of libSnap.keys()) if (!ids.has(id)) tombs[id] = now;
+  }
+  libSnap = new Map(lib.map(e => [e.id, entrySig(e)]));
+  store.set('library', lib); store.set('tombs', tombs); updateLibCount(); existsKey = '';
+  if (!(opt && opt.noFile)) scheduleLibFile();
+}
 function findLib(type, data) { const k = libKey(type, data); return lib.find(e => libKey(e.type, e.data) === k) || null; }
 function addToLib(type, data, quiet) {
   if (findLib(type, data)) { if (!quiet) toast('文献库中已有这条文献'); return null; }
@@ -807,7 +869,7 @@ async function attachFiles(e, paths) {
     const orig = src.split(/[\\/]/).pop();
     const name = S.renameOnImport !== false ? makeFileName(e) : orig.replace(/\.[^.]+$/, '');
     const r = await D.files.import({ src, dir: libDir(), name, mode: S.importMode || 'copy' });
-    if (r.error) errs.push(orig + '：' + r.error); else { e.files.push({ rel: r.rel, orig, size: r.size, t: Date.now() }); n++; }
+    if (r.error) errs.push(orig + '：' + r.error); else { e.files.push({ rel: r.rel, orig, size: r.size, t: Date.now() }); unGone(e, r.rel); n++; }
   }
   saveLib(); renderLibrary();
   if (errs.length) toast(`${errs.length} 个文件未能添加：${errs[0]}`); else if (n) toast(`已添加 ${n} 个附件`);
@@ -818,19 +880,22 @@ async function renameFiles(entries) {
   for (const e of entries) {
     for (const f of e.files) {
       const r = await D.files.rename({ dir: libDir(), rel: f.rel, name: makeFileName(e) });
-      if (!r.error && r.rel !== f.rel) { f.rel = r.rel; n++; }
+      if (!r.error && r.rel !== f.rel) { markGone(e, f.rel); f.rel = r.rel; unGone(e, r.rel); n++; }
     }
     if (e.note && e.note.rel) {
       const r = await D.files.rename({ dir: libDir(), rel: e.note.rel, name: noteName(e) });
-      if (!r.error && r.rel !== e.note.rel) { e.note.rel = r.rel; n++; }
+      if (!r.error && r.rel !== e.note.rel) { markGone(e, e.note.rel); e.note.rel = r.rel; unGone(e, r.rel); n++; }
     }
   }
   saveLib(); renderLibrary(); return n;
 }
+/** 记下被删除或改名前的附件路径，供同步合并时识别（最多保留 50 条） */
+const markGone = (e, rel) => { e.filesGone = [...(e.filesGone || []).filter(x => x !== rel), rel].slice(-50); };
+const unGone = (e, rel) => { if (e.filesGone) { e.filesGone = e.filesGone.filter(x => x !== rel); if (!e.filesGone.length) delete e.filesGone; } };
 async function removeAttachment(e, f) {
   if (!(await ask(`把附件“${f.rel.split('/').pop()}”移到${D.platform === 'darwin' ? '废纸篓' : '回收站'}？`))) return;
   await D.files.trash({ dir: libDir(), rel: f.rel });
-  e.files = e.files.filter(x => x !== f); saveLib(); renderLibrary();
+  e.files = e.files.filter(x => x !== f); markGone(e, f.rel); saveLib(); renderLibrary();
 }
 async function deleteEntries(list) {
   if (!list.length) return;
@@ -843,6 +908,108 @@ async function deleteEntries(list) {
   if (ids.has(editingLibId)) { editingLibId = null; updateSaveBtn(); }
   saveLib(); renderLibrary();
 }
+
+/* =================== 同步 =================== */
+let syncBusy = false, autoTimer = null, libFileMt = 0, libFileTimer = null;
+const deviceId = (() => { let d = store.get('deviceId', ''); if (!d) { d = Math.random().toString(36).slice(2, 8); store.set('deviceId', d); } return d; })();
+const davAuth = () => SY.basicAuth(S.davUser || '', (D && D.getSecret('davpass')) || '');
+const davCfg = () => ({ server: S.davServer, folder: S.davFolder || '法学引注助手', auth: davAuth(), device: deviceId,
+  what: { entries: !!S.davEntries, notes: !!S.davEntries && !!S.davNotes, files: !!S.davEntries && !!S.davFiles, settings: !!S.davSettings } });
+const davCtx = progress => ({
+  request: (method, url, o) => D.request({ url, method, headers: (o && o.headers) || {}, body: o && o.body }),
+  upload: (url, rel) => D.files.davUpload({ url, auth: davAuth(), dir: libDir(), rel }),
+  download: (url, rel) => D.files.davDownload({ url, auth: davAuth(), dir: libDir(), rel }),
+  stat: async rels => (rels.length ? (await D.files.stat({ dir: libDir(), rels })) || {} : {}),
+  trash: rel => D.files.trash({ dir: libDir(), rel }),
+  progress,
+});
+function syncInfoText() {
+  const i = store.get('syncInfo', null);
+  if (!i) return '尚未同步';
+  const d = new Date(i.time);
+  return (i.ok ? '上次同步：' : '上次同步失败：') + `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` + (i.msg ? ' · ' + i.msg : '');
+}
+function updateSyncBtn() {
+  const b = $('#libSync'); if (!b) return;
+  b.hidden = !(D && S.davOn && S.davServer);
+  b.title = syncInfoText();
+}
+async function runSync(manual) {
+  if (!D || !S.davOn) return;
+  if (!S.davServer || !S.davUser) { if (manual) { toast('请先在设置中填写 WebDAV 服务器与账号'); openSettings('gen'); } return; }
+  if (syncBusy) { if (manual) toast('正在同步…'); return; }
+  syncBusy = true;
+  const btn = $('#libSync'); if (btn) spinOn(btn, '同步中');
+  const say = m => { const i = $('#syncInfo'); if (i) i.textContent = m; if (btn) btn.title = m; };
+  try {
+    const local = { entries: lib, tombs, settings: Object.fromEntries(SYNC_SET_KEYS.map(k => [k, S[k]])), setMt: store.get('setMt', 0) };
+    const res = await SY.davSync(davCtx(say), davCfg(), local, store.get('syncState', { last: {} }));
+    // 同步期间本机又有修改的，以较新的为准
+    const m = S.davEntries ? SY.mergeLibs({ entries: lib, tombs }, { entries: res.entries, tombs: res.tombs }) : { entries: lib, tombs };
+    lib = m.entries; lib.forEach(e => { if (!Array.isArray(e.files)) e.files = []; if (!Array.isArray(e.tags)) e.tags = []; }); tombs = m.tombs;
+    saveLib({ quiet: true });
+    if (res.settings) { SYNC_SET_KEYS.forEach(k => { if (k in res.settings) S[k] = res.settings[k]; }); saveSet(true); store.set('setMt', res.setMt); applyTheme(S.theme); }
+    store.set('syncState', res.state);
+    const st = res.stats, parts = [];
+    if (st.added) parts.push(`新增 ${st.added} 条`); if (st.updated) parts.push(`更新 ${st.updated} 条`); if (st.removed) parts.push(`删除 ${st.removed} 条`);
+    if (st.up) parts.push(`上传 ${st.up} 个文件`); if (st.down) parts.push(`下载 ${st.down} 个文件`);
+    if (st.conflicts.length) parts.push(`${st.conflicts.length} 个冲突副本`);
+    if (st.errors.length) parts.push(`${st.errors.length} 个文件失败`);
+    store.set('syncInfo', { time: Date.now(), ok: !st.errors.length, msg: parts.join('，') || '没有变化' });
+    if (manual || parts.length) toast('同步完成' + (parts.length ? '：' + parts.join('，') : '，没有变化'));
+    if (st.errors.length) console.warn('同步失败的文件', st.errors);
+    refreshAll(); renderLibrary();
+  } catch (e) {
+    store.set('syncInfo', { time: Date.now(), ok: false, msg: e.message });
+    if (manual) toast('同步失败：' + e.message);
+  }
+  syncBusy = false;
+  if (btn) spinOff(btn);
+  const i = $('#syncInfo'); if (i) i.textContent = syncInfoText();
+  updateSyncBtn();
+}
+function setupAutoSync() {
+  clearInterval(autoTimer); autoTimer = null;
+  if (!D || !S.davOn || S.davAuto === 'off') return;
+  const min = +S.davAuto; if (min) autoTimer = setInterval(() => runSync(false), min * 60000);
+}
+
+/* ---------- 库目录中的数据文件（供同步盘同步） ---------- */
+async function libFileWriteRaw() {
+  const w = await D.files.libdataWrite({ dir: libDir(), content: SY.libFileBody(lib, tombs) });
+  if (w.error) toast('无法写入库目录中的文献库：' + w.error); else libFileMt = w.mtime;
+}
+/** 读取库目录中的数据文件和同步盘产生的冲突副本，与本机合并后写回 */
+async function libFileSync(manual) {
+  if (!D || !S.libInFolder) return;
+  const r = await D.files.libdataRead({ dir: libDir() });
+  if (r.error) { toast('无法读取库目录中的文献库：' + r.error); return; }
+  let merged = { entries: lib, tombs }, n = 0;
+  if (r.text) { try { merged = SY.mergeLibs(merged, SY.parseLibFile(r.text)); } catch (e) { toast('库目录中的文献库文件无法读取：' + e.message); return; } }
+  for (const [name, text] of (await D.files.libdataConflicts({ dir: libDir() })) || []) {
+    try { merged = SY.mergeLibs(merged, SY.parseLibFile(text)); await D.files.trash({ dir: libDir(), rel: name }); n++; } catch (e) { /* 忽略无法读取的副本 */ }
+  }
+  const changed = JSON.stringify(merged.entries) !== JSON.stringify(lib);
+  lib = merged.entries; lib.forEach(e => { if (!Array.isArray(e.files)) e.files = []; if (!Array.isArray(e.tags)) e.tags = []; }); tombs = merged.tombs;
+  saveLib({ quiet: true, noFile: true });
+  await libFileWriteRaw();
+  if (changed) renderLibrary();
+  if (n) toast(`已合并 ${n} 个同步盘产生的冲突副本`);
+  else if (manual) toast(r.text ? '已与库目录中的文献库合并' : '文献库已写入库目录');
+}
+function scheduleLibFile() {
+  if (!D || !S.libInFolder) return;
+  clearTimeout(libFileTimer);
+  libFileTimer = setTimeout(async () => {
+    const r = await D.files.libdataRead({ dir: libDir() });   // 其他设备已更新时先合并，避免覆盖
+    if (!r.error && r.mtime && libFileMt && r.mtime !== libFileMt) await libFileSync(); else await libFileWriteRaw();
+  }, 800);
+}
+if (D) window.addEventListener('focus', async () => {
+  if (!S.libInFolder) return;
+  const r = await D.files.libdataRead({ dir: libDir() });
+  if (!r.error && r.mtime && r.mtime !== libFileMt) libFileSync();
+});
 
 /* ---------- 列表 ---------- */
 let bibCache = null;
@@ -862,7 +1029,7 @@ function renderTagFilter() {
   const dl = $('#tagList'); dl.innerHTML = ''; tags.forEach(([t]) => dl.append(el('option', { value: t })));
 }
 function renderLibrary() {
-  updateLibCount(); renderTagFilter();
+  updateLibCount(); renderTagFilter(); updateSyncBtn();
   const list = $('#libList'); list.innerHTML = '';
   $('#libDup').textContent = dupMode ? '返回列表' : '查找重复';
   if (dupMode) { renderDup(list); $('#libSelBar').hidden = true; renderBib(); return; }
@@ -950,7 +1117,7 @@ async function ensureNoteFile(e) {
   if (e.note && e.note.rel) return e.note.rel;
   const r = await D.files.noteCreate({ dir: libDir(), name: noteName(e), content: e.noteText || noteTemplate(e) });
   if (r.error) { toast('无法创建笔记：' + r.error); return null; }
-  e.note = { rel: r.rel }; e.notePrev = noteSummary(e.noteText || noteTemplate(e)); delete e.memo; delete e.noteText; saveLib();
+  e.note = { rel: r.rel }; unGone(e, r.rel); e.notePrev = noteSummary(e.noteText || noteTemplate(e)); delete e.memo; delete e.noteText; saveLib();
   return r.rel;
 }
 async function openNote(e) {
@@ -1180,6 +1347,7 @@ $('#selExport').onclick = () => download(`法学引注助手-文献库-${sel.siz
 $('#selDelete').onclick = () => deleteEntries(selected());
 $('#selRename').onclick = async () => { const list = selected().filter(e => e.files.length); if (!list.length) return toast('选中的文献没有附件'); const n = await renameFiles(list); toast(n ? `已重命名 ${n} 个附件` : '文件名已符合当前格式'); };
 $('#bibCopy').onclick = () => bibCache ? copyRich(E.bibHTML(bibCache.secs), E.bibText(bibCache.secs)) : toast('没有可复制的文献');
+$('#libSync').onclick = () => runSync(true);
 $('#libExportAll').onclick = () => download('法学引注助手-文献库.json', JSON.stringify({ app: 'legal-citation-helper', version: 2, items: lib }, null, 2), 'application/json');
 $('#libImport').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -1232,5 +1400,12 @@ $('#ruleSearch').oninput = renderRules;
 /* ---------- 启动 ---------- */
 function refreshAll() { renderForm(false); updatePreview(); renderResults(); renderRules(); if ($('#pg-lib').classList.contains('on')) renderLibrary(); }
 renderTypeSelect(); renderForm(true); updatePreview(); renderRules(); updateLibCount(); setBatchMode(batchMode); updateAIButtons();
+if (D) {
+  (async () => {
+    if (S.libInFolder) await libFileSync();
+    if (S.davOn && S.davAuto !== 'off') setTimeout(() => runSync(false), 1500);
+    setupAutoSync();
+  })();
+}
 const lastPage = store.get('page', 'gen'); if (lastPage !== 'gen' && $('#pg-' + lastPage)) showPage(lastPage);
 })();

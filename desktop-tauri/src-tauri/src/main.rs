@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const KEYCHAIN_SERVICE: &str = "法学引注助手";
-const SECRET_KEYS: &[&str] = &["aikey"];
+const SECRET_KEYS: &[&str] = &["aikey", "davpass"];
 
 /* ---------------- 本机数据：设置与文献库 ---------------- */
 struct AppData {
@@ -81,6 +81,8 @@ struct NetRes {
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
 }
 
 #[tauri::command]
@@ -104,13 +106,125 @@ async fn net_request(req: NetReq) -> NetRes {
     match rb.send().await {
         Ok(res) => {
             let status = res.status().as_u16();
+            let etag = res.headers().get("etag").and_then(|v| v.to_str().ok()).map(String::from);
             match res.text().await {
-                Ok(text) => NetRes { status, text, error: None },
+                Ok(text) => NetRes { status, text, error: None, etag },
                 Err(e) => fail(e.to_string()),
             }
         }
         Err(e) => fail(e.to_string()),
     }
+}
+
+/* ---------------- WebDAV 同步：在库目录与服务器之间直接传输文件 ---------------- */
+#[derive(Deserialize)]
+struct DavArgs {
+    url: String,
+    auth: String,
+    dir: Option<String>,
+    rel: String,
+}
+#[derive(Serialize, Default)]
+struct DavRes {
+    status: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+fn dav_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder().timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn dav_upload(app: AppHandle, a: DavArgs) -> DavRes {
+    let run = async {
+        if !(a.url.starts_with("https://") || a.url.starts_with("http://")) { return Err("仅支持 http/https 地址".to_string()); }
+        let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+        let p = in_lib(&root, &a.rel)?;
+        let bytes = fs::read(&p).map_err(|e| e.to_string())?;
+        let size = bytes.len() as u64;
+        let res = dav_client()?.put(&a.url).header("Authorization", &a.auth).body(bytes).send().await.map_err(|e| e.to_string())?;
+        Ok(DavRes { status: res.status().as_u16(), size: Some(size), error: None })
+    };
+    run.await.unwrap_or_else(|e| DavRes { error: Some(e), ..Default::default() })
+}
+#[tauri::command]
+async fn dav_download(app: AppHandle, a: DavArgs) -> DavRes {
+    let run = async {
+        if !(a.url.starts_with("https://") || a.url.starts_with("http://")) { return Err("仅支持 http/https 地址".to_string()); }
+        let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+        let p = in_lib(&root, &a.rel)?;
+        let res = dav_client()?.get(&a.url).header("Authorization", &a.auth).send().await.map_err(|e| e.to_string())?;
+        let status = res.status().as_u16();
+        if status != 200 { return Ok(DavRes { status, ..Default::default() }); }
+        let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+        if let Some(d) = p.parent() { fs::create_dir_all(d).map_err(|e| e.to_string())?; }
+        // 先写临时文件再替换，避免中断时留下残缺文件
+        let tmp = p.with_file_name(format!(".{}.part", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+        if p.exists() { let _ = fs::remove_file(&p); }
+        fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+        Ok(DavRes { status, size: Some(bytes.len() as u64), error: None })
+    };
+    run.await.unwrap_or_else(|e| DavRes { error: Some(e), ..Default::default() })
+}
+/// 文件大小与修改时间（毫秒），供同步判断本地是否改动
+#[tauri::command]
+fn file_stat(app: AppHandle, a: FileArgs) -> HashMap<String, (u64, u64)> {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    a.rels.unwrap_or_default().into_iter().filter_map(|r| {
+        let m = fs::metadata(in_lib(&root, &r).ok()?).ok()?;
+        if !m.is_file() { return None; }
+        let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
+        Some((r, (m.len(), t)))
+    }).collect()
+}
+
+/* ---------------- 文献库数据保存在库目录中（供坚果云、iCloud 等同步盘同步） ---------------- */
+const LIBDATA_NAME: &str = "法学引注助手-文献库";
+#[derive(Serialize, Default)]
+struct LibData {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    mtime: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+fn mtime_ms(p: &Path) -> u64 {
+    fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+#[tauri::command]
+fn libdata_read(app: AppHandle, a: FileArgs) -> LibData {
+    let p = lib_root(&app, a.dir.as_deref().unwrap_or("")).join(format!("{LIBDATA_NAME}.json"));
+    match fs::read_to_string(&p) {
+        Ok(t) => LibData { text: Some(t), mtime: mtime_ms(&p), error: None },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => LibData::default(),
+        Err(e) => LibData { error: Some(e.to_string()), ..Default::default() },
+    }
+}
+#[tauri::command]
+fn libdata_write(app: AppHandle, a: FileArgs) -> LibData {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    let p = root.join(format!("{LIBDATA_NAME}.json"));
+    let tmp = root.join(format!(".{LIBDATA_NAME}.json.part"));
+    let run = || -> Result<LibData, String> {
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        fs::write(&tmp, a.content.unwrap_or_default()).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+        Ok(LibData { text: None, mtime: mtime_ms(&p), error: None })
+    };
+    run().unwrap_or_else(|e| LibData { error: Some(e), ..Default::default() })
+}
+/// 同步盘产生的冲突副本（文件名以“法学引注助手-文献库”开头的其他 .json）
+#[tauri::command]
+fn libdata_conflicts(app: AppHandle, a: FileArgs) -> Vec<(String, String)> {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    let main = format!("{LIBDATA_NAME}.json");
+    fs::read_dir(&root).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == main || !name.starts_with(LIBDATA_NAME) || !name.to_lowercase().ends_with(".json") { return None; }
+        fs::read_to_string(e.path()).ok().map(|t| (name, t))
+    }).collect()).unwrap_or_default()
 }
 
 /* ---------------- 文献管理：本地库目录中的附件 ---------------- */
@@ -404,7 +518,9 @@ fn smoke_report(app: AppHandle, report: Value) {
 /* ---------------- 启动 ---------------- */
 fn init_script(app: &AppHandle, data: &AppData) -> String {
     let store = data.store.lock().unwrap().clone();
-    let secrets: Map<String, Value> = SECRET_KEYS.iter().map(|k| (k.to_string(), Value::String(read_secret(k)))).collect();
+    // 自检模式不读取钥匙串，避免弹出授权对话框
+    let smoke = std::env::var("LCI_SMOKE").is_ok();
+    let secrets: Map<String, Value> = SECRET_KEYS.iter().map(|k| (k.to_string(), Value::String(if smoke { String::new() } else { read_secret(k) }))).collect();
     let platform = if cfg!(target_os = "macos") { "darwin" } else if cfg!(target_os = "windows") { "win32" } else { "linux" };
     let init = serde_json::json!({
         "store": store, "secrets": secrets, "platform": platform,
@@ -481,7 +597,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
             open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
-            note_create, note_write, note_read
+            note_create, note_write, note_read, dav_upload, dav_download, file_stat,
+            libdata_read, libdata_write, libdata_conflicts
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

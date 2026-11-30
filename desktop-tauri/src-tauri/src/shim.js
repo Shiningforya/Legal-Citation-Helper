@@ -51,6 +51,12 @@
       noteCreate: a => inv('note_create', { a }),
       noteWrite: a => inv('note_write', { a }),
       noteRead: a => inv('note_read', { a }),
+      stat: a => inv('file_stat', { a }),
+      davUpload: a => inv('dav_upload', { a }),
+      davDownload: a => inv('dav_download', { a }),
+      libdataRead: a => inv('libdata_read', { a }),
+      libdataWrite: a => inv('libdata_write', { a }),
+      libdataConflicts: a => inv('libdata_conflicts', { a }),
     },
   };
 
@@ -83,6 +89,38 @@
   }
   hook();
 
+  async function syncSmoke(D, dav) {
+    const SY = window.CiteSync, r = {};
+    const auth = SY.basicAuth(dav.user, dav.pass);
+    const A = INIT.smoke + '/libA', B = INIT.smoke + '/libB';
+    const ctx = dir => ({
+      request: (method, url, o) => D.request({ url, method, headers: (o && o.headers) || {}, body: o && o.body }),
+      upload: (url, rel) => D.files.davUpload({ url, auth, dir, rel }),
+      download: (url, rel) => D.files.davDownload({ url, auth, dir, rel }),
+      stat: async rels => (rels.length ? (await D.files.stat({ dir, rels })) || {} : {}),
+      trash: rel => D.files.trash({ dir, rel }),
+    });
+    const cfg = dev => ({ server: dav.server, folder: '自检 同步', auth, device: dev, what: { entries: true, notes: true, files: true, settings: true } });
+    r.test = await SY.davTest(ctx(A), cfg('A'));
+    const imp = await D.files.import({ src: INIT.smoke + '/download (1).pdf', dir: A, name: '论文/泮伟江_2017_二值代码', mode: 'copy' });
+    const note = await D.files.noteCreate({ dir: A, name: '笔记/泮伟江_2017_二值代码', content: '# 笔记\n\n- 要点' });
+    const t = Date.now();
+    const entries = [{ id: 's1', type: 'cn_article', data: { authors: '泮伟江', title: '法律的二值代码性与复杂性化约', journal: '环球法律评论', year: '2017', issue: '4' }, t, mt: t, tags: ['自检'],
+      files: [{ rel: imp.rel, orig: 'download (1).pdf', size: imp.size, t }], note: { rel: note.rel } }];
+    const ra = await SY.davSync(ctx(A), cfg('A'), { entries, tombs: {}, settings: { bibNum: 'square' }, setMt: t }, { last: {} });
+    r.A = ra.stats.up + ' 个文件上传';
+    const rb = await SY.davSync(ctx(B), cfg('B'), { entries: [], tombs: {}, settings: {}, setMt: 0 }, { last: {} });
+    const st = await D.files.stat({ dir: B, rels: [imp.rel, note.rel] });
+    r.B = rb.entries.length + ' 条条目，下载 ' + rb.stats.down + ' 个文件，附件 ' + (st[imp.rel] ? st[imp.rel][0] + ' 字节' : '缺失') + '，笔记 ' + (st[note.rel] ? '有' : '缺失') + '，设置 ' + (rb.settings && rb.settings.bibNum);
+    r.pdfSame = st[imp.rel] && st[imp.rel][0] === imp.size;
+    // 库目录中的数据文件与冲突副本
+    const w = await D.files.libdataWrite({ dir: A, content: SY.libFileBody(entries, {}) });
+    const rd = await D.files.libdataRead({ dir: A });
+    await D.files.import({ src: A + '/法学引注助手-文献库.json', dir: A, name: '法学引注助手-文献库 (冲突副本)', mode: 'copy' });
+    const cf = await D.files.libdataConflicts({ dir: A });
+    r.libdata = (w.mtime > 0) + ' / 读回 ' + SY.parseLibFile(rd.text).entries.length + ' 条 / 冲突副本 ' + cf.map(c => c[0]).join(',');
+    return r;
+  }
   // 开发自检（仅在设置了 LCI_SMOKE 环境变量时运行，只操作该临时目录）
   if (INIT.smoke) window.addEventListener('load', () => setTimeout(async () => {
     const D = window.desktop, out = { desktop: true, platform: D.platform };
@@ -104,6 +142,9 @@
       out.netRequest = r.status;
       const v = await CiteOnline.verify({ type: 'en_article', data: { authors: 'Charles A. Reich', title: 'The New Property' }, conf: 'mid', notes: [] });
       out.online = CiteTypes.formatCitation(v.type, v.data).plain;
+      // 同步自检：自检目录中有 dav.json（{ "server": "http://127.0.0.1:端口/", "user", "pass" }）时运行
+      let dav = null; try { dav = JSON.parse(await (await D.readAsFile(INIT.smoke + '/dav.json')).text()); } catch (e) { /* 没有则跳过 */ }
+      if (dav) out.sync = await syncSmoke(D, dav);
     } catch (e) { out.error = String(e && e.message || e); }
     inv('smoke_report', { report: out });
   }, 600));

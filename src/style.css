@@ -375,3 +375,6 @@ span.tag { cursor: default; }
 .note-view ul, .note-view ol { margin: 0 0 6px; padding-left: 22px; }
 .note-view code { font: 12.5px ui-monospace, Menlo, monospace; background: var(--fill-2); padding: 1px 5px; border-radius: 5px; }
 .note-panel .btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ---------- 3.2.1：同步设置 ---------- */
+.cell.disabled { opacity: .45; }
