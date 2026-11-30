@@ -1,0 +1,29 @@
+# 法学引注助手 · 桌面版（Tauri）
+
+使用系统自带的浏览器内核（macOS：WebKit；Windows：WebView2），安装包约 2 MB。页面代码在 `../src`。
+
+## 重新打包（macOS）
+
+```bash
+cd src && python3 build.py            # 生成网页版，并更新 desktop-tauri/app
+cd ../desktop-tauri
+npm install                            # 首次需要
+npm run build:mac                      # 生成 dist/法学引注助手-版本-mac-apple-silicon.dmg
+```
+
+需要 Rust（`~/.cargo/bin`，用 rustup 安装）和 Xcode 命令行工具。
+
+## 功能与数据位置
+
+- 设置与文献库：`~/Library/Application Support/cn.legal-citation.helper/data.json`（Windows：`%APPDATA%\cn.legal-citation.helper\`）。首次运行会自动迁移旧版（Electron）的设置与文献库。
+- API 密钥：系统钥匙串 / Windows 凭据管理器（服务名“法学引注助手”）。旧版密钥无法迁移，需重新填写一次。
+- AI 请求与联网核查由程序本身发出，不受网页跨域限制。
+- 附件保存在本地库目录（默认 `~/Documents/法学引注助手文献库`）。
+
+## 开发自检
+
+```bash
+LCI_SMOKE=/某个临时目录 ./src-tauri/target/release/legal-citation-helper
+```
+
+在该目录放一个 `download (1).pdf`，程序会自动测试引注转换、附件操作、PDF 组件与联网核查，打印结果后退出。

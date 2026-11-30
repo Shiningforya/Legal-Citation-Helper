@@ -1,0 +1,424 @@
+// 法学引注助手 · 桌面版（Tauri，使用系统自带浏览器内核）
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+const KEYCHAIN_SERVICE: &str = "法学引注助手";
+const SECRET_KEYS: &[&str] = &["aikey"];
+
+/* ---------------- 本机数据：设置与文献库 ---------------- */
+struct AppData {
+    file: PathBuf,
+    store: Mutex<Map<String, Value>>,
+}
+
+fn read_store(path: &Path) -> Option<Map<String, Value>> {
+    let text = fs::read_to_string(path).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v.get("store").and_then(|s| s.as_object()).cloned()
+}
+
+fn write_store(data: &AppData) {
+    let store = data.store.lock().unwrap();
+    let mut root = Map::new();
+    root.insert("store".into(), Value::Object(store.clone()));
+    let text = serde_json::to_string(&Value::Object(root)).unwrap_or_default();
+    let tmp = data.file.with_extension("json.tmp");
+    if fs::write(&tmp, text).is_ok() {
+        let _ = fs::rename(&tmp, &data.file);
+    }
+}
+
+#[tauri::command]
+fn store_set(data: State<AppData>, key: String, value: Value) {
+    {
+        let mut s = data.store.lock().unwrap();
+        if value.is_null() {
+            s.remove(&key);
+        } else {
+            s.insert(key, value);
+        }
+    }
+    write_store(&data);
+}
+
+/* ---------------- API 密钥：系统钥匙串 / Windows 凭据管理器 ---------------- */
+fn read_secret(key: &str) -> String {
+    keyring::Entry::new(KEYCHAIN_SERVICE, key).and_then(|e| e.get_password()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn secret_set(key: String, value: String) -> Result<(), String> {
+    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, &key).map_err(|e| e.to_string())?;
+    if value.is_empty() {
+        match entry.delete_credential() {
+            Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    } else {
+        entry.set_password(&value).map_err(|e| e.to_string())
+    }
+}
+
+/* ---------------- AI 请求：由程序本身发出，不受网页跨域限制 ---------------- */
+#[derive(Deserialize)]
+struct NetReq {
+    url: String,
+    method: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+}
+#[derive(Serialize, Default)]
+struct NetRes {
+    status: u16,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[tauri::command]
+async fn net_request(req: NetReq) -> NetRes {
+    let fail = |e: String| NetRes { error: Some(e), ..Default::default() };
+    if !(req.url.starts_with("https://") || req.url.starts_with("http://")) {
+        return fail("仅支持 http/https 地址".into());
+    }
+    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(180)).build() {
+        Ok(c) => c,
+        Err(e) => return fail(e.to_string()),
+    };
+    let method = reqwest::Method::from_bytes(req.method.unwrap_or_else(|| "POST".into()).as_bytes()).unwrap_or(reqwest::Method::POST);
+    let mut rb = client.request(method, &req.url);
+    for (k, v) in req.headers.unwrap_or_default() {
+        rb = rb.header(k, v);
+    }
+    if let Some(b) = req.body {
+        rb = rb.body(b);
+    }
+    match rb.send().await {
+        Ok(res) => {
+            let status = res.status().as_u16();
+            match res.text().await {
+                Ok(text) => NetRes { status, text, error: None },
+                Err(e) => fail(e.to_string()),
+            }
+        }
+        Err(e) => fail(e.to_string()),
+    }
+}
+
+/* ---------------- 文献管理：本地库目录中的附件 ---------------- */
+fn default_lib_dir(app: &AppHandle) -> PathBuf {
+    app.path().document_dir().unwrap_or_else(|_| PathBuf::from(".")).join("法学引注助手文献库")
+}
+fn lib_root(app: &AppHandle, dir: &str) -> PathBuf {
+    if dir.trim().is_empty() { default_lib_dir(app) } else { PathBuf::from(dir) }
+}
+/// 把“a/b/c”形式的名字清洗成安全的路径段
+fn safe_segs(name: &str) -> Vec<String> {
+    const RESERVED: &[&str] = &["con", "prn", "aux", "nul"];
+    let segs: Vec<String> = name
+        .split('/')
+        .map(|s| {
+            let cleaned: String = s.chars().map(|c| if "\\/:*?\"<>|".contains(c) || (c as u32) < 0x20 { '_' } else { c }).collect();
+            let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+            let cleaned = cleaned.trim_end_matches(['.', ' ']).chars().take(120).collect::<String>();
+            let lower = cleaned.to_lowercase();
+            let reserved = RESERVED.contains(&lower.as_str()) || ((lower.starts_with("com") || lower.starts_with("lpt")) && lower.len() == 4 && lower.chars().last().map_or(false, |c| c.is_ascii_digit()));
+            if reserved { cleaned + "_" } else { cleaned }
+        })
+        .filter(|s| !s.is_empty() && s != "." && s != "..")
+        .collect();
+    if segs.is_empty() { vec!["未命名文献".into()] } else { segs }
+}
+/// 解析库内相对路径，拒绝越出库目录
+fn in_lib(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let mut p = root.to_path_buf();
+    for part in rel.split('/') {
+        let c = Path::new(part).components().next();
+        match c {
+            None => continue,
+            Some(Component::Normal(_)) if !part.contains('\\') => p.push(part),
+            _ => return Err("路径不在本地库目录中".into()),
+        }
+    }
+    Ok(p)
+}
+fn rel_of(root: &Path, abs: &Path) -> String {
+    abs.strip_prefix(root).unwrap_or(abs).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+}
+fn unique_path(abs: PathBuf, itself: Option<&Path>) -> PathBuf {
+    if !abs.exists() || itself == Some(abs.as_path()) {
+        return abs;
+    }
+    let stem = abs.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = abs.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let parent = abs.parent().map(Path::to_path_buf).unwrap_or_default();
+    (2..).map(|i| parent.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists() || itself == Some(p.as_path())).unwrap()
+}
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fs::rename(from, to).is_err() {
+        fs::copy(from, to)?;
+        fs::remove_file(from)?;
+    }
+    Ok(())
+}
+fn ext_of(p: &Path) -> String {
+    p.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase())).unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+struct FileArgs {
+    dir: Option<String>,
+    rel: Option<String>,
+    rels: Option<Vec<String>>,
+    src: Option<String>,
+    name: Option<String>,
+    mode: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+#[derive(Serialize, Default)]
+struct FileRes {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+fn err(e: impl ToString) -> FileRes { FileRes { error: Some(e.to_string()), ..Default::default() } }
+
+#[tauri::command]
+fn file_import(app: AppHandle, a: FileArgs) -> FileRes {
+    let run = || -> Result<FileRes, String> {
+        let src = PathBuf::from(a.src.unwrap_or_default());
+        let meta = fs::metadata(&src).map_err(|e| e.to_string())?;
+        if !meta.is_file() { return Err("不是文件".into()); }
+        let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+        let target = in_lib(&root, &(safe_segs(&a.name.unwrap_or_default()).join("/") + &ext_of(&src)))?;
+        if target == src { return Ok(FileRes { rel: Some(rel_of(&root, &target)), size: Some(meta.len()), error: None }); }
+        if let Some(p) = target.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let target = unique_path(target, None);
+        if a.mode.as_deref() == Some("move") { move_file(&src, &target) } else { fs::copy(&src, &target).map(|_| ()) }.map_err(|e| e.to_string())?;
+        Ok(FileRes { rel: Some(rel_of(&root, &target)), size: Some(meta.len()), error: None })
+    };
+    run().unwrap_or_else(err)
+}
+
+#[tauri::command]
+fn file_rename(app: AppHandle, a: FileArgs) -> FileRes {
+    let run = || -> Result<FileRes, String> {
+        let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+        let rel = a.rel.unwrap_or_default();
+        let from = in_lib(&root, &rel)?;
+        if !from.exists() { return Err("文件不存在".into()); }
+        let to = in_lib(&root, &(safe_segs(&a.name.unwrap_or_default()).join("/") + &ext_of(&from)))?;
+        if to == from { return Ok(FileRes { rel: Some(rel), ..Default::default() }); }
+        if let Some(p) = to.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+        let to = unique_path(to, Some(&from));
+        if to == from { return Ok(FileRes { rel: Some(rel), ..Default::default() }); }
+        move_file(&from, &to).map_err(|e| e.to_string())?;
+        Ok(FileRes { rel: Some(rel_of(&root, &to)), ..Default::default() })
+    };
+    run().unwrap_or_else(err)
+}
+
+#[tauri::command]
+fn file_exists(app: AppHandle, a: FileArgs) -> HashMap<String, bool> {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    a.rels.unwrap_or_default().into_iter().map(|r| { let ok = in_lib(&root, &r).map(|p| p.exists()).unwrap_or(false); (r, ok) }).collect()
+}
+
+#[tauri::command]
+fn file_open(app: AppHandle, a: FileArgs) -> String {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    match in_lib(&root, &a.rel.unwrap_or_default()) {
+        Ok(p) => tauri_plugin_opener::open_path(p, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default(),
+        Err(e) => e,
+    }
+}
+
+#[tauri::command]
+fn file_reveal(app: AppHandle, a: FileArgs) -> String {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    match in_lib(&root, &a.rel.unwrap_or_default()) {
+        Ok(p) => tauri_plugin_opener::reveal_item_in_dir(p).err().map(|e| e.to_string()).unwrap_or_default(),
+        Err(e) => e,
+    }
+}
+
+#[tauri::command]
+fn open_dir(app: AppHandle, dir: String) -> String {
+    let root = lib_root(&app, &dir);
+    let _ = fs::create_dir_all(&root);
+    tauri_plugin_opener::open_path(root, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn file_trash(app: AppHandle, a: FileArgs) -> String {
+    let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
+    match in_lib(&root, &a.rel.unwrap_or_default()) {
+        Ok(p) if p.exists() => trash::delete(&p).err().map(|e| e.to_string()).unwrap_or_default(),
+        Ok(_) => String::new(),
+        Err(e) => e,
+    }
+}
+
+#[tauri::command]
+fn file_move(a: FileArgs) -> HashMap<String, FileRes> {
+    let from = PathBuf::from(a.from.unwrap_or_default());
+    let to = PathBuf::from(a.to.unwrap_or_default());
+    let _ = fs::create_dir_all(&to);
+    a.rels.unwrap_or_default().into_iter().map(|r| {
+        let res = (|| -> Result<FileRes, String> {
+            let src = in_lib(&from, &r)?;
+            if !src.exists() { return Err("文件不存在".into()); }
+            let dst = in_lib(&to, &r)?;
+            if let Some(p) = dst.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
+            let dst = unique_path(dst, None);
+            move_file(&src, &dst).map_err(|e| e.to_string())?;
+            Ok(FileRes { rel: Some(rel_of(&to, &dst)), ..Default::default() })
+        })().unwrap_or_else(err);
+        (r, res)
+    }).collect()
+}
+
+/// 读取文件内容（拖入或选择的文献文件），以二进制返回
+#[tauri::command]
+fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+    if meta.len() > 200 * 1024 * 1024 { return Err("文件超过 200 MB".into()); }
+    fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/* ---------------- 系统对话框 ---------------- */
+#[tauri::command]
+async fn choose_dir(app: AppHandle, current: String) -> String {
+    let mut d = app.dialog().file().set_title("选择本地库目录");
+    let start = lib_root(&app, &current);
+    if start.exists() { d = d.set_directory(start); }
+    d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn pick_files(app: AppHandle) -> Vec<String> {
+    app.dialog().file().set_title("选择文件").blocking_pick_files().unwrap_or_default()
+        .into_iter().filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
+#[tauri::command]
+async fn save_file(app: AppHandle, name: String, content: String) -> String {
+    let mut d = app.dialog().file().set_title("保存").set_file_name(&name);
+    if let Ok(dl) = app.path().download_dir() { d = d.set_directory(dl); }
+    match d.blocking_save_file().and_then(|p| p.into_path().ok()) {
+        Some(p) => match fs::write(&p, content) { Ok(_) => p.to_string_lossy().into_owned(), Err(e) => format!("ERROR:{e}") },
+        None => String::new(),
+    }
+}
+
+#[tauri::command]
+async fn confirm_dialog(app: AppHandle, message: String) -> bool {
+    app.dialog().message(message).title("法学引注助手").kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("确定".into(), "取消".into())).blocking_show()
+}
+
+/// 开发自检：LCI_SMOKE=<临时目录> 运行时，页面把检查结果交回这里打印后退出
+#[tauri::command]
+fn smoke_report(app: AppHandle, report: Value) {
+    if std::env::var("LCI_SMOKE").is_ok() {
+        println!("SMOKE {}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        app.exit(0);
+    }
+}
+
+/* ---------------- 启动 ---------------- */
+fn init_script(app: &AppHandle, data: &AppData) -> String {
+    let store = data.store.lock().unwrap().clone();
+    let secrets: Map<String, Value> = SECRET_KEYS.iter().map(|k| (k.to_string(), Value::String(read_secret(k)))).collect();
+    let platform = if cfg!(target_os = "macos") { "darwin" } else if cfg!(target_os = "windows") { "win32" } else { "linux" };
+    let init = serde_json::json!({
+        "store": store, "secrets": secrets, "platform": platform,
+        "defaultDir": default_lib_dir(app).to_string_lossy(),
+        "smoke": std::env::var("LCI_SMOKE").ok(),
+    });
+    format!("window.__DESKTOP_INIT__ = {};\n{}", init, include_str!("shim.js"))
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            fs::create_dir_all(&dir)?;
+            let file = dir.join("data.json");
+            let mut store = read_store(&file);
+            if store.is_none() {
+                // 首次运行：迁移旧版（Electron）的设置与文献库
+                if let Ok(cfg) = app.path().config_dir() {
+                    store = read_store(&cfg.join("法学引注助手").join("data.json"));
+                }
+            }
+            let data = AppData { file, store: Mutex::new(store.unwrap_or_default()) };
+            write_store(&data);
+            let script = init_script(app.handle(), &data);
+            app.manage(data);
+
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("法学引注助手")
+                .inner_size(1240.0, 860.0)
+                .min_inner_size(380.0, 560.0)
+                .initialization_script(&script);
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(18.0, 22.0));
+            builder.build()?;
+            // 中文菜单（保留拷贝、粘贴等快捷键）
+            {
+                use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+                let h = app.handle();
+                let about = PredefinedMenuItem::about(h, Some("关于法学引注助手"), None)?;
+                let app_menu = SubmenuBuilder::new(h, "法学引注助手")
+                    .item(&about).separator()
+                    .item(&PredefinedMenuItem::hide(h, Some("隐藏法学引注助手"))?)
+                    .item(&PredefinedMenuItem::hide_others(h, Some("隐藏其他"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::quit(h, Some("退出法学引注助手"))?)
+                    .build()?;
+                let edit = SubmenuBuilder::new(h, "编辑")
+                    .item(&PredefinedMenuItem::undo(h, Some("撤销"))?).item(&PredefinedMenuItem::redo(h, Some("重做"))?).separator()
+                    .item(&PredefinedMenuItem::cut(h, Some("剪切"))?).item(&PredefinedMenuItem::copy(h, Some("拷贝"))?)
+                    .item(&PredefinedMenuItem::paste(h, Some("粘贴"))?).item(&PredefinedMenuItem::select_all(h, Some("全选"))?)
+                    .build()?;
+                let window = SubmenuBuilder::new(h, "窗口")
+                    .item(&PredefinedMenuItem::minimize(h, Some("最小化"))?)
+                    .item(&PredefinedMenuItem::fullscreen(h, Some("进入全屏"))?)
+                    .item(&PredefinedMenuItem::close_window(h, Some("关闭窗口"))?)
+                    .build()?;
+                let menu = MenuBuilder::new(h).items(&[&app_menu, &edit, &window]).build()?;
+                #[cfg(target_os = "macos")]
+                app.set_menu(menu)?;
+                #[cfg(not(target_os = "macos"))]
+                let _ = menu;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
+            open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, confirm_dialog, smoke_report
+        ])
+        .run(tauri::generate_context!())
+        .expect("启动失败");
+}

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>法学引注助手</title>
+<link rel="icon" type="image/svg+xml" href="__FAVICON__">
+<meta name="description" content="依据《法学引注手册》（第二版）生成、转换与校对法学引注">
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M4 20h4.5L19.5 9a2.1 2.1 0 0 0-3-3L5.5 17z"/><path d="M14.5 8l3 3"/></symbol>
+  <symbol id="i-stack" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="2.5"/><path d="M6 5h12M8 2.5h8"/></symbol>
+  <symbol id="i-books" viewBox="0 0 24 24"><path d="M5 4h4v16H5zM10 4h4v16h-4z"/><path d="M15.5 5.2l3.8-1 3.7 15.5-3.8 1z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5C6.5 4 9.5 4 12 5.8 14.5 4 17.5 4 20 5.5V19c-2.5-1.4-5.5-1.4-8 .5-2.5-1.9-5.5-1.9-8-.5z"/><path d="M12 5.8v13.7"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></symbol>
+  <symbol id="i-tray" viewBox="0 0 24 24"><path d="M4 13h4.5l1.5 2.5h4l1.5-2.5H20"/><path d="M6.5 5h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in" data-tauri-drag-region>
+    <div class="brand"><div class="app-icon" aria-hidden="true"><!--__LOGO_L__--></div><span>法学引注助手</span></div>
+    <div class="seg" role="tablist" id="mainSeg">
+      <button role="tab" data-page="gen" aria-selected="true">生成</button>
+      <button role="tab" data-page="batch">批量</button>
+      <button role="tab" data-page="lib">文献库<span class="count" data-libcount></span></button>
+      <button role="tab" data-page="rules">规则</button>
+    </div>
+    <div class="nav-actions">
+      <button class="icon-btn" id="setBtn" title="设置" aria-label="设置"><svg class="i"><use href="#i-gear"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- 生成 -->
+  <section class="page on" id="pg-gen">
+    <div class="hero"><h1>生成引注</h1><p>粘贴引注，或用一句话描述文献。</p></div>
+    <div class="card input-card">
+      <textarea id="qIn" rows="3" placeholder="例如：王名扬 美国行政法 中国法制出版社 1995 第18页&#10;或粘贴知网 GB/T、Bluebook、APA 等格式的引注"></textarea>
+      <div class="input-bar">
+        <div class="chips" id="qSamples"><span class="lbl">试试</span></div>
+        <span class="spacer"></span>
+        <button class="btn ai" id="qAI" title="用你配置的 AI 服务拆解"><svg class="i"><use href="#i-spark"/></svg>AI 拆解</button>
+        <button class="btn filled" id="qGo">拆解</button>
+      </div>
+      <div class="status" id="qStatus"></div>
+    </div>
+
+    <div class="gen-grid">
+      <div class="card">
+        <div class="card-head"><span class="title">文献信息</span><span class="spacer"></span>
+          <button class="btn ghost sm" id="fillExample">填入手册示例</button>
+          <button class="btn ghost sm" id="clearForm">清空</button>
+        </div>
+        <div class="type-row"><select id="typeSel" aria-label="文献类型"></select></div>
+        <div class="form-grid" id="formGrid"></div>
+      </div>
+      <aside class="card result">
+        <div class="card-head"><span class="title">引注</span><span class="spacer"></span><span class="badge" id="markChip"></span></div>
+        <div class="cite empty" id="citeOut"></div>
+        <div class="btns">
+          <button class="btn filled" id="copyRich" title="保留斜体、上标，可直接粘贴到 Word">复制</button>
+          <button class="btn" id="copyPlain">纯文本</button>
+          <button class="btn" id="saveLib">存入文献库</button>
+        </div>
+        <ul class="list" id="warnList"></ul>
+        <details class="disc" id="diffBox" hidden><summary>与原文对照</summary><div class="diff" id="diffOut"></div></details>
+        <details class="disc"><summary>本类文献的手册规则</summary><ul id="ruleList"></ul></details>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 批量 -->
+  <section class="page" id="pg-batch">
+    <div class="hero"><h1>批量处理</h1><p>导入文献文件，或整段粘贴脚注。</p></div>
+    <div class="seg subseg" id="batchSeg">
+      <button data-mode="files" aria-selected="true">导入文献文件</button>
+      <button data-mode="paste">粘贴脚注</button>
+    </div>
+
+    <div class="card" id="bt-files">
+      <div class="dropzone" id="drop" data-drop tabindex="0" role="button" aria-label="选择文献文件">
+        <svg class="i"><use href="#i-upload"/></svg>
+        <strong>拖入文献文件，或点击选择</strong>
+        <span class="muted small">PDF · Word（.docx）· 另存的网页（.html）· 知网/EndNote/Zotero 导出的 RIS、ENW、BibTeX · 纯文本</span>
+        <input type="file" id="fileIn" multiple hidden accept=".pdf,.docx,.html,.htm,.mhtml,.txt,.md,.ris,.enw,.bib,.nbib,.caj">
+      </div>
+      <p class="group-note" id="pdfNote" style="margin:12px 20px 18px;text-align:center">PDF 首次使用需联网加载解析组件。处理方式等选项在设置中调整。</p>
+    </div>
+
+    <div class="card" id="bt-paste" hidden>
+      <div class="card-body" style="padding-top:18px">
+        <textarea id="btIn" rows="9" placeholder="每行一条脚注，例如：&#10;[1] 王名扬著：《美国行政法》，北京：中国法制出版社，1995年版，第18页&#10;[2] 季卫东.法律程序的意义[J].中国社会科学,1993,(01):83-103.&#10;[3] 同上，第95页。"></textarea>
+      </div>
+      <div class="btns" style="padding:16px 20px 20px">
+        <button class="btn filled" id="btGo">开始处理</button>
+        <button class="btn" id="btSample">载入示例</button>
+        <button class="btn ghost" id="btClear">清空</button>
+        <span class="muted tiny">⌘/Ctrl + Enter</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px">
+      <div class="card-head"><span class="title">结果</span><span class="muted small" id="resStat"></span></div>
+      <div class="toolbar">
+        <button class="btn sm filled" id="resCopy" disabled>复制全部</button>
+        <button class="btn sm" id="resPlain" disabled>纯文本</button>
+        <button class="btn sm" id="resDoc" disabled>导出 Word</button>
+        <button class="btn sm" id="resTxt" disabled>导出 TXT</button>
+        <button class="btn sm" id="resSave" disabled>全部存入文献库</button>
+        <span class="spacer"></span>
+        <button class="btn sm ghost" id="resClear" disabled>清空结果</button>
+      </div>
+      <div class="rows" id="resList"></div>
+    </div>
+  </section>
+
+  <!-- 文献库 -->
+  <section class="page" id="pg-lib">
+    <div class="hero"><h1>文献库</h1><p>勾选文献，生成参考文献或批量导出。</p></div>
+    <div class="two">
+      <div class="card">
+        <div class="card-head"><span class="title">我的文献</span><span class="muted small" id="libStat"></span><span class="spacer"></span>
+          <label class="btn ghost sm" style="cursor:pointer">导入备份<input type="file" id="libImport" accept=".json,application/json" hidden></label>
+          <button class="btn ghost sm" id="libExportAll">导出全部</button>
+        </div>
+        <div class="lib-tools">
+          <input type="checkbox" class="chk" id="libAll" aria-label="全选">
+          <div class="search sm"><svg class="i"><use href="#i-search"/></svg><input id="libSearch" placeholder="搜索标题、作者、期刊、附件名…" aria-label="搜索文献库"></div>
+        </div>
+        <div class="selbar" id="libSelBar" hidden>
+          <span id="libSelInfo"></span><span class="spacer"></span>
+          <button class="btn sm" id="selCopy">复制引注</button>
+          <button class="btn sm" id="selExport">导出备份</button>
+          <button class="btn sm" id="selRename" data-desktop hidden>按格式重命名附件</button>
+          <button class="btn sm danger" id="selDelete">删除</button>
+          <button class="btn ghost sm" id="selNone">取消选择</button>
+        </div>
+        <div class="rows" id="libList"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="title">参考文献</span><span class="muted small" id="bibScope"></span><span class="spacer"></span><span class="badge">第22条</span></div>
+        <div class="bib" id="bibOut"></div>
+        <div class="btns" style="padding:14px 20px 20px">
+          <button class="btn filled" id="bibCopy">复制</button>
+          <button class="btn" id="bibDoc">导出 Word</button>
+          
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 规则 -->
+  <section class="page" id="pg-rules">
+    <div class="hero"><h1>规则速查</h1><p>条文以手册原文为准。</p></div>
+    <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="ruleSearch" placeholder="搜索：页码、译者、案号、再次引用、Ibid…" aria-label="搜索规则"></div>
+    <div class="rule-list" id="ruleList2"></div>
+  </section>
+</main>
+
+<footer class="wrap">依据《法学引注手册》（第二版）。自动识别结果请人工核对。</footer>
+
+<nav class="tabbar" id="tabbar">
+  <button data-page="gen" aria-selected="true"><svg class="i"><use href="#i-quote"/></svg>生成</button>
+  <button data-page="batch"><svg class="i"><use href="#i-stack"/></svg>批量</button>
+  <button data-page="lib"><svg class="i"><use href="#i-books"/></svg>文献库</button>
+  <button data-page="rules"><svg class="i"><use href="#i-book"/></svg>规则</button>
+</nav>
+
+<div class="sheet-bg" id="sheetBg">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-head"><span></span><h2 id="sheetTitle">设置</h2><button class="btn ghost" id="sheetDone">完成</button></div>
+    <div class="sheet-tabs"><div class="seg" id="setSeg"><button data-set="gen" aria-selected="true">通用</button><button data-set="fmt">引注格式</button><button data-set="ai">AI 服务</button></div></div>
+    <div class="sheet-body" id="setBody"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>/*__JS__*/</script>
+</body>
+</html>

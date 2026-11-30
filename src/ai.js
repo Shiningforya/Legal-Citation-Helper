@@ -1,0 +1,148 @@
+/* ==========================================================
+ * AI 拆解：由大模型把文字拆成字段，再由程序按手册格式化
+ * Claude 走 Anthropic Messages API；其他服务商走 OpenAI 兼容接口
+ * ========================================================== */
+(function (root) {
+'use strict';
+const X = root.CiteParse;
+
+const PROVIDERS = {
+  deepseek: { label: 'DeepSeek', proto: 'openai', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat', models: ['deepseek-chat'], keyHint: 'sk-…' },
+  qwen: { label: '通义千问（阿里云百炼）', proto: 'openai', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', models: ['qwen-plus', 'qwen-max', 'qwen-turbo'], keyHint: 'sk-…' },
+  moonshot: { label: 'Kimi（月之暗面）', proto: 'openai', base: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', models: ['moonshot-v1-8k'], keyHint: 'sk-…' },
+  zhipu: { label: '智谱 GLM', proto: 'openai', base: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', models: ['glm-4-flash', 'glm-4-plus'], keyHint: '' },
+  openai: { label: 'OpenAI', proto: 'openai', base: 'https://api.openai.com/v1', model: '', models: [], keyHint: 'sk-…' },
+  anthropic: { label: 'Anthropic', proto: 'anthropic', base: 'https://api.anthropic.com', model: 'claude-opus-5-5', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], keyHint: 'sk-ant-…' },
+  custom: { label: '自定义（OpenAI 兼容接口）', proto: 'openai', base: 'http://localhost:11434/v1', model: '', models: [], keyHint: '本地服务可留空' },
+};
+
+class AIError extends Error {}
+function friendly(status, body) {
+  const msg = (body && (body.error && (body.error.message || body.error.type))) || (typeof body === 'string' ? body.slice(0, 200) : '');
+  if (status === 401 || status === 403) return 'API 密钥无效或没有权限（' + status + '）。' + (msg ? '服务商返回：' + msg : '');
+  if (status === 404) return '接口地址或模型名称不存在（404）。请检查 Base URL 和模型名。' + (msg ? '服务商返回：' + msg : '');
+  if (status === 429) return '请求太频繁或额度不足（429），请稍后再试。' + (msg ? '服务商返回：' + msg : '');
+  if (status >= 500) return '服务商暂时出错（' + status + '），请稍后再试。';
+  return '请求失败（' + status + '）。' + (msg ? '服务商返回：' + msg : '');
+}
+async function post(url, headers, body) {
+  if (root.desktop && root.desktop.request) {   // 桌面版：由程序本身发出请求，不受网页跨域限制
+    let r;
+    try { r = await root.desktop.request({ url, method: 'POST', headers, body: JSON.stringify(body) }); }
+    catch (e) { throw new AIError('无法连接到 ' + new URL(url).host + '，请检查网络或接口地址。'); }
+    if (r.error) throw new AIError('无法连接到 ' + new URL(url).host + '：' + r.error);
+    let json = null; try { json = JSON.parse(r.text); } catch (e) { /* 非 JSON */ }
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, json, text: r.text };
+  }
+  let res;
+  try { res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) }); }
+  catch (e) { throw new AIError('无法连接到 ' + new URL(url).host + '。可能是网络问题，或该服务商不允许网页直接调用。可改用桌面版，或换用其他服务商。'); }
+  const text = await res.text();
+  let json = null; try { json = JSON.parse(text); } catch (e) { /* 非 JSON */ }
+  return { ok: res.ok, status: res.status, json, text };
+}
+
+/* ---------- Anthropic Messages API ---------- */
+async function callAnthropic(cfg, content) {
+  const url = cfg.base.replace(/\/+$/, '') + '/v1/messages';
+  const model = cfg.model;
+  const supportsFallback = /^claude-(opus-5-5|opus-5|sonnet-5-5|fable-5)/.test(model);
+  const attempts = [
+    { effort: true, format: true, cache: true, fallback: supportsFallback },
+    { effort: true, format: true, cache: false, fallback: false },
+    { effort: false, format: true, cache: false, fallback: false },
+    { effort: false, format: false, cache: false, fallback: false },
+  ];
+  let last;
+  for (const a of attempts) {
+    const body = { model, max_tokens: 8000, system: X.AI_SYSTEM(), messages: [{ role: 'user', content }] };
+    const oc = {};
+    if (a.effort) oc.effort = 'low';
+    if (a.format) oc.format = { type: 'json_schema', schema: X.AI_SCHEMA() };
+    if (Object.keys(oc).length) body.output_config = oc;
+    if (a.cache) body.cache_control = { type: 'ephemeral' };
+    const headers = { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' };
+    if (a.fallback) { body.fallbacks = 'default'; headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; }
+    const r = await post(url, headers, body);
+    if (r.ok) {
+      const j = r.json || {};
+      if (j.stop_reason === 'refusal') throw new AIError('模型拒绝处理这段内容（refusal）。请改用规则拆解或手动填写。');
+      const txt = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+      if (!txt) throw new AIError('模型没有返回内容' + (j.stop_reason === 'max_tokens' ? '（输出被截断）' : ''));
+      return txt;
+    }
+    last = r;
+    if (r.status !== 400) break;   // 只有参数不兼容（400）才降级重试
+  }
+  throw new AIError(friendly(last.status, last.json || last.text));
+}
+
+/* ---------- OpenAI 兼容接口 ---------- */
+async function callOpenAI(cfg, content) {
+  const url = cfg.base.replace(/\/+$/, '') + '/chat/completions';
+  if (!cfg.model) throw new AIError('请在设置中填写模型名称');
+  const headers = { 'content-type': 'application/json' };
+  if (cfg.key) headers.Authorization = 'Bearer ' + cfg.key;
+  const text = typeof content === 'string' ? content : content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+  const attempts = [{ json: true, temp: true }, { json: false, temp: true }, { json: false, temp: false }];
+  let last;
+  for (const a of attempts) {
+    const body = { model: cfg.model, messages: [{ role: 'system', content: X.AI_SYSTEM() }, { role: 'user', content: text }] };
+    if (a.temp) body.temperature = 0;
+    if (a.json) body.response_format = { type: 'json_object' };
+    const r = await post(url, headers, body);
+    if (r.ok) {
+      const c = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message;
+      if (!c || !c.content) throw new AIError('模型没有返回内容');
+      return c.content;
+    }
+    last = r;
+    if (r.status !== 400 && r.status !== 422) break;
+  }
+  throw new AIError(friendly(last.status, last.json || last.text));
+}
+
+async function callModel(cfg, content) {
+  const p = PROVIDERS[cfg.provider];
+  if (!p) throw new AIError('请先在设置中选择 AI 服务商');
+  const c = Object.assign({}, cfg, { base: cfg.base || p.base, model: cfg.model || p.model });
+  if (p.proto === 'anthropic' && !c.key) throw new AIError('请先在设置中填写 API 密钥');
+  const txt = p.proto === 'anthropic' ? await callAnthropic(c, content) : await callOpenAI(c, content);
+  let obj;
+  try { obj = X.extractJSON(txt); } catch (e) { throw new AIError('AI 返回的内容无法解析为 JSON，请重试'); }
+  try { return X.normalizeAI(obj); } catch (e) { throw new AIError(e.message); }
+}
+
+/** 一句话 / 一条引注 → 字段 */
+function parseText(cfg, text, hint) {
+  let msg = '请拆解下面这条文献信息：\n' + text;
+  if (hint) msg += '\n\n（规则程序的初步识别，可能有误，仅供参考：' + JSON.stringify({ type: hint.type, fields: hint.data }) + '）';
+  return callModel(cfg, msg);
+}
+/** 文献文件 → 字段 */
+function parseDoc(cfg, doc, hint) {
+  const parts = ['下面是一份文献文件的内容，请识别这份文献本身的著录信息（不是它引用的其他文献）。', '文件名：' + doc.name];
+  if (doc.info && (doc.info.Title || doc.info.Author)) parts.push('文件属性：标题=' + (doc.info.Title || '') + '；作者=' + (doc.info.Author || ''));
+  if (doc.htmlMeta) {
+    const keep = Object.entries(doc.htmlMeta).filter(([k]) => /^(citation_|dc\.|og:|author|description|__)/.test(k)).slice(0, 30);
+    if (keep.length) parts.push('网页元数据：' + keep.map(([k, v]) => k + '=' + [].concat(v).join(' | ')).join('\n'));
+  }
+  if (doc.structured && doc.structured.length) parts.push('题录记录：' + JSON.stringify(doc.structured[0].data));
+  const body = String(doc.text || '').slice(0, 8000);
+  if (hint) parts.push('规则程序的初步识别（可能有误，仅供参考）：' + JSON.stringify({ type: hint.type, fields: hint.data }));
+  const p = PROVIDERS[cfg.provider] || {};
+  if (body.trim().length < 80 && doc.kind === 'pdf' && doc.buf && p.proto === 'anthropic' && doc.buf.byteLength < 20 * 1024 * 1024) {
+    // 扫描版 PDF 抽不出文字：把 PDF 原件交给 Claude 阅读
+    let bin = ''; const u8 = new Uint8Array(doc.buf); for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return callModel(cfg, [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: btoa(bin) } }, { type: 'text', text: parts.join('\n') + '\n（文字层为空，请直接阅读所附 PDF 的首页。）' }]);
+  }
+  parts.push('正文开头（截取）：\n' + body);
+  return callModel(cfg, parts.join('\n'));
+}
+async function test(cfg) {
+  const r = await parseText(cfg, '王名扬 美国行政法 中国法制出版社 1995');
+  return r;
+}
+
+root.CiteAI = { PROVIDERS, parseText, parseDoc, test, AIError };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

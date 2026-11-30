@@ -1,0 +1,18 @@
+# 版权材料与个人文件：不上传
+/MANUAL OF LEGAL CITATION*.md
+/CSSCI*.md
+/安装包/
+# 旧版 Electron 外壳（已由 desktop-tauri 取代）
+/desktop/
+
+# 生成物（由 src/build.py 与 tauri build 生成）
+/法学引注助手.html
+desktop-tauri/app/
+desktop-tauri/dist/
+desktop-tauri/node_modules/
+desktop-tauri/src-tauri/target/
+desktop-tauri/src-tauri/gen/
+desktop-tauri/*.log
+
+.DS_Store
+__pycache__/

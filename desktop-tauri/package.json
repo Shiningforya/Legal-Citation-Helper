@@ -1,0 +1,14 @@
+{
+  "name": "legal-citation-helper-tauri",
+  "private": true,
+  "version": "3.0.0",
+  "description": "法学引注助手桌面版（Tauri，使用系统自带浏览器内核）",
+  "scripts": {
+    "dev": "tauri dev",
+    "build:mac": "tauri build --bundles app && ./make-dmg.sh",
+    "build:win": "tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.4"
+  }
+}
