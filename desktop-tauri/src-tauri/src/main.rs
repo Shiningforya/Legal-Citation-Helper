@@ -323,6 +323,29 @@ async fn save_file(app: AppHandle, name: String, content: String) -> String {
     }
 }
 
+/// 保存二进制文件（如 .docx）：请求体为原始字节，文件名放在 x-name 头（URL 编码）
+#[tauri::command]
+async fn save_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("需要二进制数据".into()) };
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(pct_decode).unwrap_or_else(|| "导出.docx".into());
+    let mut d = app.dialog().file().set_title("保存").set_file_name(&name);
+    if let Ok(dl) = app.path().download_dir() { d = d.set_directory(dl); }
+    Ok(match d.blocking_save_file().and_then(|p| p.into_path().ok()) {
+        Some(p) => match fs::write(&p, bytes) { Ok(_) => p.to_string_lossy().into_owned(), Err(e) => format!("ERROR:{e}") },
+        None => String::new(),
+    })
+}
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes(); let mut out = Vec::with_capacity(b.len()); let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) { out.push(v); i += 3; continue; }
+        }
+        out.push(b[i]); i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[tauri::command]
 async fn confirm_dialog(app: AppHandle, message: String) -> bool {
     app.dialog().message(message).title("法学引注助手").kind(MessageDialogKind::Warning)
@@ -417,7 +440,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
-            open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, confirm_dialog, smoke_report
+            open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

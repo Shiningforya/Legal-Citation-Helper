@@ -16,3 +16,7 @@ desktop-tauri/*.log
 
 .DS_Store
 __pycache__/
+
+# 本机开发预览配置
+/.claude/
+/.preview-tmp/

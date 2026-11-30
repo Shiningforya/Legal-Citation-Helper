@@ -151,5 +151,17 @@ async function readFile(file) {
   return Object.assign(base, { kind: 'text', text: str.slice(0, 20000), lines: str.split(/\n/).slice(0, 30).map(s => ({ str: s.trim(), size: 10 })).filter(l => l.str) });
 }
 
-root.CiteFiles = { readFile, unzip, readDocx, readHtml, loadPdfJs };
+/** 书稿（.docx）：读取脚注（没有脚注时读尾注），保留原文件以便写回 */
+async function readManuscript(file) {
+  if (!/\.docx$/i.test(file.name)) throw new Error('请选择 Word 文档（.docx）。旧版 .doc 请先在 Word 中另存为 .docx');
+  const buf = await file.arrayBuffer();
+  const z = await unzip(buf, ['word/document.xml', 'word/footnotes.xml', 'word/endnotes.xml']);
+  const C = root.CiteDoc;
+  let kind = 'foot', notes = C.readNotes(z['word/footnotes.xml'] || '', z['word/document.xml'] || '', 'foot');
+  if (!notes.length) { kind = 'end'; notes = C.readNotes(z['word/endnotes.xml'] || '', z['word/document.xml'] || '', 'end'); }
+  if (!notes.length) throw new Error('这份文档中没有脚注或尾注');
+  return { name: file.name, buf, kind, notes, xml: z[C.KIND[kind].part] };
+}
+
+root.CiteFiles = { readFile, unzip, readDocx, readHtml, loadPdfJs, readManuscript };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

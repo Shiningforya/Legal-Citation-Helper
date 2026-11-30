@@ -44,7 +44,7 @@
   <section class="page on" id="pg-gen">
     <div class="hero"><h1>生成引注</h1><p>粘贴引注，或用一句话描述文献。</p></div>
     <div class="card input-card">
-      <textarea id="qIn" rows="3" placeholder="例如：王名扬 美国行政法 中国法制出版社 1995 第18页&#10;或粘贴知网 GB/T、Bluebook、APA 等格式的引注"></textarea>
+      <textarea id="qIn" rows="3" placeholder="例如：王名扬 美国行政法 中国法制出版社 1995 第18页&#10;或粘贴知网 GB/T、Bluebook、APA 等格式的引注，或输入 DOI / ISBN"></textarea>
       <div class="input-bar">
         <div class="chips" id="qSamples"><span class="lbl">试试</span></div>
         <span class="spacer"></span>
@@ -84,6 +84,7 @@
     <div class="seg subseg" id="batchSeg">
       <button data-mode="files" aria-selected="true">导入文献文件</button>
       <button data-mode="paste">粘贴脚注</button>
+      <button data-mode="doc">检查书稿</button>
     </div>
 
     <div class="card" id="bt-files">
@@ -94,6 +95,16 @@
         <input type="file" id="fileIn" multiple hidden accept=".pdf,.docx,.html,.htm,.mhtml,.txt,.md,.ris,.enw,.bib,.nbib,.caj">
       </div>
       <p class="group-note" id="pdfNote" style="margin:12px 20px 18px;text-align:center">PDF 首次使用需联网加载解析组件。处理方式等选项在设置中调整。</p>
+    </div>
+
+    <div class="card" id="bt-doc" hidden>
+      <div class="dropzone" id="docDrop" data-drop tabindex="0" role="button" aria-label="选择书稿">
+        <svg class="i"><use href="#i-doc"/></svg>
+        <strong>拖入书稿（.docx），或点击选择</strong>
+        <span class="muted small">逐条检查脚注（没有脚注时检查尾注），确认后导出修改过的书稿；正文与其他格式不变</span>
+        <input type="file" id="docIn" hidden accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+      </div>
+      <div class="doc-info" id="docInfo" hidden></div>
     </div>
 
     <div class="card" id="bt-paste" hidden>
@@ -116,6 +127,8 @@
         <button class="btn sm" id="resDoc" disabled>导出 Word</button>
         <button class="btn sm" id="resTxt" disabled>导出 TXT</button>
         <button class="btn sm" id="resSave" disabled>全部存入文献库</button>
+        <button class="btn sm" id="resBib" disabled hidden title="把识别出的文献存入文献库并加上标签，生成参考文献">生成参考文献</button>
+        <button class="btn sm tinted" id="resDocx" disabled hidden>导出修改后的书稿</button>
         <span class="spacer"></span>
         <button class="btn sm ghost" id="resClear" disabled>清空结果</button>
       </div>
@@ -134,10 +147,14 @@
         </div>
         <div class="lib-tools">
           <input type="checkbox" class="chk" id="libAll" aria-label="全选">
-          <div class="search sm"><svg class="i"><use href="#i-search"/></svg><input id="libSearch" placeholder="搜索标题、作者、期刊、附件名…" aria-label="搜索文献库"></div>
+          <div class="search sm"><svg class="i"><use href="#i-search"/></svg><input id="libSearch" placeholder="搜索标题、作者、标签、备注…" aria-label="搜索文献库"></div>
+          <select id="libTag" class="sm" aria-label="按标签筛选"></select>
+          <button class="btn ghost sm" id="libDup" title="查找标题相同或高度相似的条目">查找重复</button>
         </div>
         <div class="selbar" id="libSelBar" hidden>
           <span id="libSelInfo"></span><span class="spacer"></span>
+          <span class="tag-add"><input id="selTagIn" placeholder="标签" list="tagList" aria-label="标签名"><button class="btn sm" id="selTag">加标签</button></span>
+          <button class="btn sm" id="selCheck" title="对选中条目查询 Crossref / OpenAlex，补全空缺信息">联网补全</button>
           <button class="btn sm" id="selCopy">复制引注</button>
           <button class="btn sm" id="selExport">导出备份</button>
           <button class="btn sm" id="selRename" data-desktop hidden>按格式重命名附件</button>
@@ -148,11 +165,21 @@
       </div>
       <div class="card">
         <div class="card-head"><span class="title">参考文献</span><span class="muted small" id="bibScope"></span><span class="spacer"></span><span class="badge">第22条</span></div>
+        <div class="bib-opts" id="bibOpts"></div>
         <div class="bib" id="bibOut"></div>
         <div class="btns" style="padding:14px 20px 20px">
           <button class="btn filled" id="bibCopy">复制</button>
-          <button class="btn" id="bibDoc">导出 Word</button>
-          
+          <div class="menu" id="bibMenu">
+            <button class="btn" id="bibExp" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
+            <div class="menu-pop" id="bibExpPop" role="menu">
+              <button role="menuitem" data-fmt="docx">Word（.docx）</button>
+              <button role="menuitem" data-fmt="txt">纯文本（.txt）</button>
+              <button role="menuitem" data-fmt="md">Markdown（.md）</button>
+              <div class="menu-sep"></div>
+              <button role="menuitem" data-fmt="ris">RIS 题录<span class="muted tiny">Zotero · EndNote · NoteExpress</span></button>
+              <button role="menuitem" data-fmt="bib">BibTeX</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -182,6 +209,7 @@
     <div class="sheet-body" id="setBody"></div>
   </div>
 </div>
+<datalist id="tagList"></datalist>
 <div class="toast" id="toast"></div>
 <script>/*__JS__*/</script>
 </body>

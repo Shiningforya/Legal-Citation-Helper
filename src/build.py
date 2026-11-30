@@ -3,7 +3,7 @@
 import io, os, re
 here = os.path.dirname(os.path.abspath(__file__))
 read = lambda n: io.open(os.path.join(here, n), encoding='utf-8').read()
-core = ['core0-journals.js', 'core1-util.js', 'core2-people.js', 'core3-types-zh.js', 'core4-types-foreign.js', 'core5-parse.js', 'core5b-journal.js', 'core6-loose.js', 'core6b-docmeta.js', 'files.js', 'ai.js', 'online.js']
+core = ['core0-journals.js', 'core1-util.js', 'core2-people.js', 'core3-types-zh.js', 'core4-types-foreign.js', 'core5-parse.js', 'core5b-journal.js', 'core6-loose.js', 'core6b-docmeta.js', 'core7-export.js', 'core8-manuscript.js', 'files.js', 'ai.js', 'online.js']
 js = '\n'.join(read(f) for f in core) + '\n' + read('ui.js')
 assert '</script' not in js.lower()
 import urllib.parse

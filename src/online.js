@@ -7,16 +7,17 @@
 const U = root.CiteUtil, X = root.CiteParse;
 const { clean, hasCJK } = U;
 
-async function getJSON(url) {
+async function getJSON(url, accept) {
   const D = root.desktop;
+  accept = accept || 'application/json';
   if (D && D.request) {
-    const r = await D.request({ url, method: 'GET', headers: { Accept: 'application/json' } });
+    const r = await D.request({ url, method: 'GET', headers: { Accept: accept } });
     if (r.error || r.status !== 200) throw new Error(r.error || 'HTTP ' + r.status);
     return JSON.parse(r.text);
   }
   const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 12000);
   try {
-    const res = await fetch(url, { signal: ctl.signal, headers: { Accept: 'application/json' } });
+    const res = await fetch(url, { signal: ctl.signal, headers: { Accept: accept } });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return await res.json();
   } finally { clearTimeout(tm); }
@@ -47,6 +48,78 @@ function fromOpenAlex(w) {
     page: b.first_page ? b.first_page + (b.last_page ? '-' + b.last_page : '') : '', publisher: src.host_organization_name || '', kind: w.type || '', doi: String(w.doi || '').replace(/^https?:\/\/doi\.org\//, '') };
 }
 const CR_FIELDS = 'DOI,title,subtitle,author,container-title,issued,volume,issue,page,publisher,type';
+
+/* ---------- 按 DOI / ISBN 添加 ---------- */
+/** 识别输入是否为 DOI 或 ISBN；返回 { kind, id } 或 null */
+function detectId(s) {
+  const t = clean(s);
+  let m;
+  if ((m = t.match(/^(?:doi\s*[:：]?\s*|https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/\S+)$/i))) return { kind: 'doi', id: m[1].replace(/[.,;。，；]+$/, '') };
+  const digits = t.replace(/^isbn(?:-1[03])?\s*[:：]?\s*/i, '').replace(/[\s-]/g, '');
+  if (/^(97[89]\d{10}|\d{9}[\dXx])$/.test(digits) && (/isbn/i.test(t) || isbnOK(digits))) return { kind: 'isbn', id: digits.toUpperCase() };
+  return null;
+}
+function isbnOK(d) {
+  if (d.length === 13) { let s = 0; for (let i = 0; i < 13; i++) s += +d[i] * (i % 2 ? 3 : 1); return s % 10 === 0; }
+  let s = 0; for (let i = 0; i < 10; i++) s += (d[i] === 'X' || d[i] === 'x' ? 10 : +d[i]) * (10 - i); return s % 11 === 0;
+}
+const isbn13 = d => { if (d.length === 13) return d; const b = '978' + d.slice(0, 9); let s = 0; for (let i = 0; i < 12; i++) s += +b[i] * (i % 2 ? 3 : 1); return b + ((10 - s % 10) % 10); };
+/** Crossref 记录 → 识别结果 */
+function hitToResult(h, via) {
+  const zh = hasCJK(h.title + h.journal);
+  const au = h.authors.join(zh ? '、' : '; ');
+  let type, data;
+  if (/book-chapter|book-section|book-part/.test(h.kind)) { type = zh ? 'cn_chapter' : 'en_chapter'; data = { authors: au, title: h.title, book: h.journal, publisher: h.publisher, year: h.year }; }
+  else if (/^(book|monograph|edited-book|reference-book)$/.test(h.kind)) { type = zh ? 'cn_book' : 'en_book'; data = { authors: au, title: h.title, publisher: h.publisher, year: h.year }; }
+  else { type = zh ? 'cn_article' : 'en_article'; data = zh ? { authors: au, title: h.title, journal: h.journal, year: h.year, issue: h.issue } : { authors: au, title: h.title, journal: h.journal.replace(/^The\s+/, ''), volume: h.volume, issue: h.issue, first: String(h.page).split('-')[0], year: h.year }; }
+  const d = data;
+  const ok = d.title && d.authors && d.year && (d.journal || d.publisher || d.book);
+  return { type, data, conf: ok ? 'high' : 'mid', via, notes: ok ? [] : ['书目数据不完整，请补充'], doi: h.doi, checked: h.source };
+}
+async function byDOI(doi) {
+  let err;
+  try {
+    const j = await getJSON('https://api.crossref.org/works/' + encodeURIComponent(doi));
+    if (j && j.message) return hitToResult(fromCrossref(j.message), 'DOI 查询（Crossref）');
+  } catch (e) { err = e; }
+  // 非 Crossref 注册的 DOI（DataCite 等）：通过 doi.org 内容协商取 CSL JSON
+  try {
+    const c = await getJSON('https://doi.org/' + encodeURI(doi), 'application/vnd.citationstyles.csl+json');
+    if (c && c.title) {
+      const dp = (c.issued || c['published-print'] || {})['date-parts'];
+      const h = { source: 'doi.org', title: clean(Array.isArray(c.title) ? c.title[0] : c.title), authors: (c.author || []).map(a => (a.family && a.given ? (hasCJK(a.family + a.given) ? a.family + a.given : a.given + ' ' + a.family) : a.literal || a.family || '')).filter(Boolean),
+        journal: clean(Array.isArray(c['container-title']) ? c['container-title'][0] || '' : c['container-title'] || ''), year: dp && dp[0] && dp[0][0] ? String(dp[0][0]) : '',
+        volume: c.volume || '', issue: c.issue || '', page: c.page || '', publisher: c.publisher || '', kind: c.type === 'article-journal' ? 'journal-article' : c.type === 'chapter' ? 'book-chapter' : c.type || '', doi };
+      return hitToResult(h, 'DOI 查询（doi.org）');
+    }
+  } catch (e) { err = err || e; }
+  throw new Error(err && !/HTTP 404/.test(err.message || '') ? '无法查询 DOI（' + (err.message || '网络不可用') + '）' : '没有找到这个 DOI');
+}
+/** ISBN：依次查询 Open Library 与 Google Books；中文图书收录有限 */
+async function byISBN(isbn) {
+  const code = isbn13(isbn);
+  const mk = (title, sub, authors, publisher, date, src) => {
+    title = clean(title); if (!title) return null;
+    const zh = hasCJK(title);
+    const t = sub && !title.includes(sub) ? title + (zh ? '：' : ': ') + clean(sub) : title;
+    const data = { authors: authors.map(clean).filter(Boolean).join(zh ? '、' : '; '), title: t, publisher: clean(publisher), year: (String(date || '').match(/(?:1[5-9]|20)\d{2}/) || [''])[0] };
+    const ok = data.authors && data.publisher && data.year;
+    return { type: zh ? 'cn_book' : 'en_book', data, conf: ok ? 'high' : 'mid', via: 'ISBN 查询（' + src + '）', notes: (ok ? [] : ['书目数据不完整，请补充']).concat(zh ? ['译者、版次等信息请以版权页为准（第26条）'] : []), checked: src };
+  };
+  let err = null;
+  try {
+    const j = await getJSON('https://openlibrary.org/api/books?bibkeys=ISBN:' + code + '&format=json&jscmd=data');
+    const b = j && j['ISBN:' + code];
+    if (b) { const r = mk(b.title, b.subtitle, (b.authors || []).map(a => a.name), ((b.publishers || [])[0] || {}).name, b.publish_date, 'Open Library'); if (r) return r; }
+  } catch (e) { err = e; }
+  try {
+    const j = await getJSON('https://www.googleapis.com/books/v1/volumes?q=isbn:' + code);
+    const v = j && j.items && j.items[0] && j.items[0].volumeInfo;
+    if (v) { const r = mk(v.title, v.subtitle, v.authors || [], v.publisher, v.publishedDate, 'Google Books'); if (r) return r; }
+  } catch (e) { err = err || e; }
+  if (err && !(err.message || '').startsWith('HTTP 4')) throw new Error('无法连接书目数据库（' + (err.message || '网络不可用') + '）');
+  throw new Error('没有找到这个 ISBN 的书目数据' + (code.startsWith('9787') ? '（国内图书收录较少，可改用一句话描述）' : ''));
+}
 
 /** 查询：有 DOI 直接取；否则按标题检索并挑选最匹配的一条 */
 async function lookup(title, author, doi) {
@@ -122,5 +195,5 @@ async function verify(r) {
   return out;
 }
 
-root.CiteOnline = { lookup, verify, needsCheck, sim };
+root.CiteOnline = { lookup, verify, needsCheck, sim, detectId, byDOI, byISBN, isbnOK };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

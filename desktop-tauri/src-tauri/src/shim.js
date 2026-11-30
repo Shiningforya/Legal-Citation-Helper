@@ -33,7 +33,9 @@
     readAsFile,
     pickFilesAsFiles: async () => Promise.all((await inv('pick_files')).map(readAsFile)),
     confirm: message => inv('confirm_dialog', { message }),
-    saveFile: (name, content) => inv('save_file', { name, content }),
+    saveFile: (name, content) => (content instanceof Uint8Array
+      ? window.__TAURI_INTERNALS__.invoke('save_bytes', content, { headers: { 'x-name': encodeURIComponent(name) } })
+      : inv('save_file', { name, content })),
     files: {
       defaultDir: INIT.defaultDir,
       chooseDir: current => inv('choose_dir', { current: current || '' }),
