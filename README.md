@@ -3,7 +3,7 @@
 按《法学引注手册》（第二版）的规则，把各种格式的引注（GB/T 7714、Zotero/Chicago、APA、MLA、Bluebook、RIS/EndNote/BibTeX 题录等）或零散的文献信息转换为手册格式。
 
 - **网页版**：单个 HTML 文件，双击即可在浏览器中使用，无需安装。
-- **桌面版**（macOS / Windows）：在网页版基础上增加本地文献库与附件管理、API 密钥存入系统钥匙串、PDF 离线解析。
+- **桌面版**（macOS / Windows）：在网页版基础上增加本地文献库与附件管理、API 密钥存入系统钥匙串、PDF 离线解析、WebDAV同步。
 
 ## 主要功能
 
@@ -20,9 +20,9 @@
 
 ## 下载
 
-在 [Releases](../../releases) 页面下载最新的安装包和网页版；每次提交后的测试版本可在 [Actions](../../actions) 页面的运行记录中下载。
+在 [Releases](../../releases) 页面下载最新的安装包和网页版；
 
-- macOS 版仅支持 Apple 芯片，未经公证：首次打开请在 Finder 中右键点击应用，选择“打开”。
+- macOS 版仅支持 Apple 芯片，未经公证：首次打开请在设置-隐私和安全性中选择“仍要打开”。
 - Windows 版需要 WebView2（Windows 10/11 一般已自带，缺少时安装程序会自动下载）。
 
 ## 从源码构建
