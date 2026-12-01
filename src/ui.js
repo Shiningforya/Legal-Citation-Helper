@@ -48,12 +48,12 @@ const FMT_SETTINGS = [
   { k: 'ibid', l: '紧邻相同文献写“同上注 / Ibid.”', check: true },
 ];
 const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle: 'title', ibid: true, cnKeep: '2', enKeep: '1', aiProvider: '', aiBase: '', aiModel: '', aiRemember: false,
-  theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: '0', bibHead: 'plain',
+  theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: '0', bibHead: 'plain', bibNumFmt: '[#]', bibNumDigits: 'arabic', bibNumStart: 1,
   onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记',
   updateCheck: false, libInFolder: false, davOn: false, davServer: '', davUser: '', davFolder: '法学引注助手', davEntries: true, davNotes: true, davFiles: false, davSettings: false, davAuto: 'off' });
 // 可同步的设置（不含本机路径、AI 与同步本身的设置）
 const SYNC_SET_KEYS = ['noteStyle', 'stripPRC', 'cnTruncate', 'cnKeep', 'enTruncate', 'enKeep', 'enJournalStyle', 'titleCase', 'expandAbbr', 'shortStyle', 'ibid',
-  'theme', 'btMode', 'btRecite', 'btKeepNum', 'btStart', 'onlineCheck', 'bibGroup', 'bibSort', 'bibNum', 'bibRestart', 'bibHead', 'nameTpl', 'importMode', 'renameOnImport', 'autoRename', 'noteOpen', 'noteDir'];
+  'theme', 'btMode', 'btRecite', 'btKeepNum', 'btStart', 'onlineCheck', 'bibGroup', 'bibSort', 'bibNum', 'bibRestart', 'bibHead', 'bibNumFmt', 'bibNumDigits', 'bibNumStart', 'nameTpl', 'importMode', 'renameOnImport', 'autoRename', 'noteOpen', 'noteDir'];
 const GEN_SETTINGS = [
   { group: '外观', items: [{ k: 'theme', l: '外观', opts: [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']] }] },
   { group: '批量处理', items: [
@@ -98,6 +98,8 @@ function renderSettings() {
   if (setTab === 'gen') {
     for (const g of GEN_SETTINGS) body.append(el('div', { class: 'group-title', text: g.group }), el('div', { class: 'group' }, g.items.map(sd => cellFor(sd, onSettingChange))));
     body.append(...updateSettings());
+    body.append(el('div', { class: 'group-title', text: '帮助' }), el('div', { class: 'group' },
+      el('div', { class: 'cell' }, el('span', { class: 'grow' }, '使用说明'), el('button', { class: 'btn tinted sm', onclick: () => { closeSettings(); showIntro(); } }, '查看'))));
     if (D) body.append(...libSettings());
   } else if (setTab === 'fmt') {
     body.append(el('div', { class: 'group-title', text: '格式' }), el('div', { class: 'group' }, FMT_SETTINGS.map(sd => cellFor(sd, onSettingChange))),
@@ -215,6 +217,28 @@ function syncSettings() {
   ];
   return out.filter(Boolean);
 }
+/* ---------- 使用说明：首次打开时显示，之后可在设置中查看 ---------- */
+function showIntro() {
+  if ($('.intro-bg')) return;
+  const bg = el('div', { class: 'cf-bg intro-bg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'introTitle' });
+  const close = () => { store.set('introSeen', true); document.removeEventListener('keydown', onKey); bg.remove(); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  const item = (n, title, ...body) => el('li', {}, el('strong', {}, title), el('span', {}, ...body));
+  bg.append(el('div', { class: 'cf intro' },
+    el('h3', { id: 'introTitle' }, '使用说明'),
+    el('ol', { class: 'intro-list' },
+      item(1, 'PDF 识别的可靠程度', '识别结果会标出置信度，无法从文件中印证的字段标为“待确认”。扫描版 PDF 中没有文字信息，只能从文件名或 AI 推测，请勿过度依赖自动识别的结果。'),
+      item(2, '联网核查（默认开启）', '信息不全或无法印证时，查询 Crossref、OpenAlex 的公开书目数据补全或印证，只发送标题、第一作者或 DOI；中文期刊收录有限。'),
+      item(3, 'AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。'),
+      item(4, '请人工复核', '自动识别可能出错，建议人工复核，尤其是标为橙色、红色（置信度较低、待确认）的内容。')),
+    el('div', { class: 'btns' },
+      el('button', { class: 'btn', onclick: () => { close(); openSettings('ai'); } }, '去设置 AI'),
+      el('button', { class: 'btn filled', onclick: close }, '开始使用'))));
+  document.body.append(bg);
+  document.addEventListener('keydown', onKey);
+  setTimeout(() => { const b = bg.querySelector('.btn.filled'); if (b) b.focus(); }, 50);
+}
+
 /* ---------- 检查更新（默认关闭） ---------- */
 const APP_VERSION = '__APP_VERSION__';
 const RELEASES = 'https://github.com/Shiningforya/Legal-Citation-Helper/releases';
@@ -445,9 +469,9 @@ function loadIntoForm(type, data, source, libId) {
   setType(type, true); showPage('gen');
 }
 
-/* ---------- 一句话 / 粘贴 → 拆解 ---------- */
+/* ---------- 自然语言 / 粘贴 → 拆解 ---------- */
 const Q_SAMPLES = [
-  ['一句话', '富勒写的法律的道德性，郑戈翻译，商务印书馆2005年出版'],
+  ['自然语言', '富勒写的法律的道德性，郑戈翻译，商务印书馆2005年出版'],
   ['期刊', '季卫东 法律程序的意义 中国社会科学 1993年第1期 91页'],
   ['知网格式', '季卫东.法律程序的意义——对中国法制建设的另一种思考[J].中国社会科学,1993,(01):83-103+206.'],
   ['Zotero', '泮伟江. 《法律的二值代码性与复杂性化约》. 环球法律评论 39, 期 4 (2017): 46～59.'],
@@ -670,7 +694,7 @@ async function addFiles(files) {
   fileItems.push(...items); renderResults();
   await pool(items, 2, async it => {
     try {
-      it.doc = await F.readFile(it.file);
+      it.doc = await F.readFile(it.file, { onOcr: () => { it.status = 'ocr'; renderResults(); } });
       if (it.doc.structured && it.doc.structured.length > 1) {   // 一个题录文件里有多条记录
         const extra = it.doc.structured.slice(1).map((r, i) => ({ id: ++fileSeq, name: it.name + ' #' + (i + 2), status: 'ok', parsed: r }));
         fileItems.splice(fileItems.indexOf(it) + 1, 0, ...extra);
@@ -686,10 +710,53 @@ async function addFiles(files) {
 }
 async function aiFile(it) {
   it.status = 'ai'; renderResults();
-  try { it.parsed = await AI.parseDoc(aiCfg(), it.doc, it.parsed); it.aiErr = ''; }
+  try {
+    it.parsed = await AI.parseDoc(aiCfg(), it.doc, it.parsed); it.aiErr = ''; it.confirmed = false;
+    const nt = x => String(x || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+    const hay = nt(it.doc.text || '') + nt(it.name);
+    it.parsed.unsure = ['title', 'authors', 'journal', 'year', 'issue', 'volume', 'publisher', 'school'].filter(k => it.parsed.data[k]).filter(k => {
+      const v = k === 'authors' ? String(it.parsed.data[k]).split(/[、,，;；&]/)[0] : it.parsed.data[k];
+      return !hay.includes(nt(v));
+    }).map(k => ({ k, why: 'AI 给出，但文件中没有找到这一内容，可能是 AI 推测' }));
+  }
   catch (e) { it.aiErr = e.message; }
   it.status = it.parsed ? 'ok' : 'error';
   if (!it.parsed) it.err = it.aiErr || '未能识别';
+}
+
+/* ---------- 置信度较低的字段：显著提示，并须在对话框中确认 ---------- */
+const FIELD_LABEL = { title: '标题', authors: '作者', journal: '期刊', year: '年份', issue: '期号', volume: '卷', school: '学校', publisher: '出版社' };
+const unsureOf = it => (it.parsed && !it.confirmed ? (it.parsed.unsure || []).filter(u => it.parsed.data[u.k]) : []);
+/** 对话框：列出待确认的字段及原因；“确认无误”在 3 秒后才可点击 */
+function confirmUnsure(items, action) {
+  return new Promise(resolve => {
+    const bg = el('div', { class: 'cf-bg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'cfTitle' });
+    const close = ok => { document.removeEventListener('keydown', onKey); clearInterval(timer); bg.remove(); resolve(ok); };
+    const onKey = e => { if (e.key === 'Escape') close(false); };
+    let left = 3, timer;
+    const okBtn = el('button', { class: 'btn filled', disabled: true, onclick: () => { items.forEach(it => { it.confirmed = true; }); close(true); renderResults(); } }, `确认无误（${left}）`);
+    const list = el('div', { class: 'cf-list' }, items.map(it => {
+      const r = T.formatCitation(it.parsed.type, it.parsed.data, opts());
+      return el('div', { class: 'cf-item' },
+        el('div', { class: 'cf-file' }, icon('doc'), it.name || ''),
+        el('div', { class: 'cf-cite', html: r.html }),
+        el('ul', {}, unsureOf(it).map(u => el('li', {}, el('strong', {}, `${FIELD_LABEL[u.k] || u.k}：${it.parsed.data[u.k]}`), el('span', { class: 'muted' }, ' — ' + u.why)))),
+        items.length === 1 ? el('button', { class: 'btn ghost sm', onclick: () => { close(false); loadIntoForm(it.parsed.type, it.parsed.data); } }, '去修改') : null);
+    }));
+    bg.append(el('div', { class: 'cf' },
+      el('h3', { id: 'cfTitle' }, '请先确认这些信息'),
+      el('p', { class: 'muted small' }, `下面标出的字段无法从文件中可靠印证，可能识别错误。请对照原文核对后再${action}，错误的期刊、年份、作者会直接进入引注。`),
+      list,
+      el('div', { class: 'btns' }, el('button', { class: 'btn', onclick: () => close(false) }, '返回核对'), okBtn)));
+    document.body.append(bg);
+    document.addEventListener('keydown', onKey);
+    timer = setInterval(() => { left--; if (left > 0) okBtn.textContent = `确认无误（${left}）`; else { clearInterval(timer); okBtn.disabled = false; okBtn.textContent = `确认无误，继续${action}`; okBtn.focus(); } }, 1000);
+  });
+}
+/** 使用识别结果前：有未确认的字段就先弹出确认对话框 */
+async function ensureConfirmed(list, action) {
+  const pending = list.filter(it => unsureOf(it).length);
+  return pending.length ? confirmUnsure(pending, action) : true;
 }
 
 /* ---------- 结果渲染（两种模式共用） ---------- */
@@ -797,6 +864,7 @@ function hintBox(raw) {
       el('button', { class: 'btn ghost sm', onclick: () => loadIntoForm(h.type, h.data, raw) }, '编辑后使用'),
       el('span', { class: 'muted tiny' }, h.via)));
 }
+const removeBtn = i => el('button', { class: 'btn ghost sm danger', title: '从结果中移除', onclick: () => { fileItems.splice(i, 1); renderResults(); } }, '移除');
 function renderFiles(box) {
   if (!fileItems.length) { box.append(el('div', { class: 'empty' }, icon('tray'), '导入的文献会在这里生成引注。')); $('#resStat').textContent = ''; return; }
   let ok = 0;
@@ -805,32 +873,48 @@ function renderFiles(box) {
     row.append(el('div', { class: 'icon-n' }, icon('doc')));
     const main = el('div', {});
     main.append(el('div', { class: 'fname', text: it.name }));
-    if (it.status === 'reading' || it.status === 'ai' || it.status === 'check') main.append(el('div', { class: 't muted', style: 'font-family:var(--sans);font-size:14px;display:flex;gap:8px;align-items:center' }, el('span', { class: 'spin', style: 'width:14px;height:14px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite' }), it.status === 'ai' ? 'AI 识别中…' : it.status === 'check' ? '联网核对中…' : '读取中…'));
+    if (it.status === 'reading' || it.status === 'ai' || it.status === 'check' || it.status === 'ocr') main.append(el('div', { class: 't muted', style: 'font-family:var(--sans);font-size:14px;display:flex;gap:8px;align-items:center' }, el('span', { class: 'spin', style: 'width:14px;height:14px;border:2px solid var(--accent);border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite' }), it.status === 'ai' ? 'AI 识别中…' : it.status === 'check' ? '联网核对中…' : it.status === 'ocr' ? '文字识别（OCR）中…' : '读取中…'));
     else if (it.status === 'error') main.append(el('div', { class: 't', text: it.err }));
     else {
       ok++;
       const r = T.formatCitation(it.parsed.type, it.parsed.data, opts());
       main.append(el('div', { class: 't', html: r.html }));
+      const uns = unsureOf(it);
+      if (uns.length) row.classList.add('bad');
       const meta = el('div', { class: 'meta', style: 'grid-column:auto' },
+        uns.length ? el('button', { class: 'badge red', style: 'border:0;cursor:pointer', title: uns.map(u => FIELD_LABEL[u.k] + '：' + u.why).join('\n'), onclick: () => ensureConfirmed([it], '使用') }, '待确认：' + uns.map(u => FIELD_LABEL[u.k] || u.k).join('、')) : null,
+        it.confirmed && (it.parsed.unsure || []).length ? el('span', { class: 'badge green' }, '已人工确认') : null,
         el('span', { class: 'badge ' + (it.parsed.via === 'AI 拆解' ? 'ai' : it.parsed.conf === 'high' ? 'green' : 'orange') }, (it.parsed.via === 'AI 拆解' ? 'AI · ' : '') + T.TYPES[it.parsed.type].label),
         it.parsed.checked ? el('span', { class: 'badge blue' }, '已联网核对') : null,
         el('span', { class: 'muted tiny', text: it.parsed.via || '' }));
       const nw = r.warns.filter(w => w.lv !== 'info').length + (it.parsed.notes || []).length + (it.aiErr ? 1 : 0);
       if (nw) meta.append(el('button', { class: 'badge', style: 'border:0;cursor:pointer', onclick: () => row.classList.toggle('open') }, `需核对 ${nw}`));
       meta.append(el('span', { class: 'spacer' }),
-        el('button', { class: 'btn ghost sm', onclick: () => copyRich(r.html, r.plain) }, '复制'),
+        el('button', { class: 'btn ghost sm', onclick: async () => { if (await ensureConfirmed([it], '复制')) copyRich(r.html, r.plain); } }, '复制'),
         el('button', { class: 'btn ghost sm', onclick: () => loadIntoForm(it.parsed.type, it.parsed.data) }, '编辑'),
-        el('button', { class: 'btn ghost sm', onclick: async () => { const before = lib.length; const r = await saveFileItem(it); toast(lib.length > before ? '已存入文献库' + (r.attached ? '，并附加了文件' : '') : r.attached ? '已附加到文献库中的同一条目' : '文献库中已有这条文献'); renderResults(); } }, it.attached ? '已存入' : '存入文献库'));
-      if (!it.parsed.checked && it.doc && it.doc.kind !== 'records') meta.append(el('button', { class: 'btn ghost sm', onclick: async () => { it.status = 'check'; renderResults(); it.parsed = await ON.verify(it.parsed); it.status = 'ok'; renderResults(); } }, '联网核对'));
+        el('button', { class: 'btn ghost sm', onclick: async () => { if (!(await ensureConfirmed([it], '存入文献库'))) return; const before = lib.length; const r = await saveFileItem(it); toast(lib.length > before ? '已存入文献库' + (r.attached ? '，并附加了文件' : '') : r.attached ? '已附加到文献库中的同一条目' : '文献库中已有这条文献'); renderResults(); } }, it.attached ? '已存入' : '存入文献库'));
+      if (!it.parsed.checked && it.doc && it.doc.kind !== 'records') meta.append(el('button', { class: 'btn ghost sm', onclick: async () => { it.status = 'check'; renderResults(); it.parsed = await ON.verify(it.parsed); it.confirmed = false; it.status = 'ok'; renderResults(); } }, '联网核对'));
       if (it.doc && it.doc.kind !== 'records') meta.append(el('button', { class: 'btn ghost sm', onclick: async () => { if (!aiReady()) { openSettings('ai'); return; } await aiFile(it); renderResults(); } }, it.parsed.via === 'AI 拆解' ? 'AI 重试' : 'AI 识别'));
+      if (it.file && it.doc && it.doc.kind === 'pdf' && !it.doc.ocr && F.canOcr()) meta.append(el('button', { class: 'btn ghost sm', title: '用系统自带的文字识别读取前几页（适用于扫描版或文字乱码的 PDF）', onclick: async () => {
+        it.status = 'ocr'; renderResults();
+        try {
+          it.doc = await F.readFile(it.file, { ocr: true });
+          it.parsed = X.metaFromDoc(it.doc); it.confirmed = false;
+          if (it.parsed && S.onlineCheck !== false && ON.needsCheck(it.parsed)) { it.status = 'check'; renderResults(); it.parsed = await ON.verify(it.parsed); }
+          if (it.doc.ocrErr) toast('文字识别失败：' + it.doc.ocrErr);
+        } catch (e) { toast('文字识别失败：' + e.message); }
+        it.status = 'ok'; renderResults();
+      } }, 'OCR 识别'));
+      meta.append(removeBtn(i));
       main.append(meta);
       const det = el('div', { class: 'detail', style: 'grid-column:auto' }); const ul = el('ul');
       if (it.aiErr) ul.append(el('li', { text: 'AI 识别失败：' + it.aiErr }));
+      uns.forEach(u => ul.append(el('li', { class: 'bad-li', text: `待确认 · ${FIELD_LABEL[u.k] || u.k}“${it.parsed.data[u.k]}”：${u.why}` })));
       (it.parsed.notes || []).forEach(n => ul.append(el('li', { text: n })));
       r.warns.forEach(w => ul.append(el('li', { text: w.m + (w.r ? '（' + w.r + '）' : '') })));
       det.append(ul); main.append(det);
     }
-    main.append(el('button', { class: 'btn ghost sm danger', style: 'float:right;margin-top:-30px', title: '移除', onclick: () => { fileItems.splice(i, 1); renderResults(); } }, '移除'));
+    if (it.status === 'error') main.append(el('div', { class: 'meta', style: 'grid-column:auto' }, el('span', { class: 'spacer' }), removeBtn(i)));
     row.append(main); box.append(row);
   });
   $('#resStat').textContent = `${fileItems.length} 个文件 · 已生成 ${ok}`;
@@ -838,9 +922,10 @@ function renderFiles(box) {
 const resMark = n => (noteMode() && S.noteStyle !== 'none' ? markOf(n) : '');
 function resHTML() { return curItems().map(it => '<p>' + esc(resMark(it.n)) + it.html + '</p>').join(''); }
 function resPlain() { return curItems().map(it => resMark(it.n) + it.plain).join('\n'); }
-$('#resCopy').onclick = () => copyRich(resHTML(), resPlain());
-$('#resPlain').onclick = () => copyPlain(resPlain());
-$('#resDoc').onclick = () => saveDocx('引注.docx', curItems().map(it => ({ kind: 'p', mark: resMark(it.n), text: it.rich })), '引注');
+const okFiles = () => (batchMode === 'files' ? fileItems.filter(x => x.status === 'ok' && x.parsed) : []);
+$('#resCopy').onclick = async () => { if (await ensureConfirmed(okFiles(), '复制')) copyRich(resHTML(), resPlain()); };
+$('#resPlain').onclick = async () => { if (await ensureConfirmed(okFiles(), '复制')) copyPlain(resPlain()); };
+$('#resDoc').onclick = async () => { if (await ensureConfirmed(okFiles(), '导出')) saveDocx('引注.docx', curItems().map(it => ({ kind: 'p', mark: resMark(it.n), text: it.rich })), '引注'); };
 $('#resDocx').onclick = exportManuscript;
 /** 由脚注生成参考文献：识别出的文献存入文献库并加标签，再到文献库中按该标签生成 */
 $('#resBib').onclick = () => {
@@ -856,7 +941,7 @@ $('#resBib').onclick = () => {
   showPage('lib');
   toast(`${ids.size} 条文献已加上标签“${tag}”` + (added ? `（新存入 ${added} 条）` : ''));
 };
-$('#resTxt').onclick = () => download('引注.txt', '﻿' + resPlain(), 'text/plain;charset=utf-8');
+$('#resTxt').onclick = async () => { if (await ensureConfirmed(okFiles(), '导出')) download('引注.txt', '\ufeff' + resPlain(), 'text/plain;charset=utf-8'); };
 async function saveFileItem(it) {
   const e = addToLib(it.parsed.type, it.parsed.data, true) || findLib(it.parsed.type, it.parsed.data);
   let attached = 0;
@@ -869,6 +954,7 @@ async function saveFileItem(it) {
 $('#resSave').onclick = async () => {
   let n = 0, a = 0;
   if (batchMode === 'files') {
+    if (!(await ensureConfirmed(okFiles(), '存入文献库'))) return;
     for (const it of fileItems.filter(x => x.status === 'ok' && x.parsed)) { const before = lib.length; const r = await saveFileItem(it); if (lib.length > before) n++; a += r.attached; }
     renderResults();
     toast(n || a ? `已存入 ${n} 条` + (a ? `，附加 ${a} 个文件` : '') : '没有新的条目');
@@ -1419,17 +1505,33 @@ function renderBibOpts() {
       ? [['0', '连续编号'], ['top', '每个一级分组重新编号'], ['inner', '每个最小分组重新编号']]
       : [['0', '连续编号'], ['top', '每组重新编号']], S.bibNum === 'none' || S.bibGroup === 'none'),
     pick('bibHead', '分组标题', headOpts(), S.bibGroup === 'none')].filter(Boolean));
+  if (S.bibNum !== 'none') {
+    const preview = el('span', { class: 'num-preview' });
+    const showPrev = () => { preview.textContent = '示例：' + [1, 2, 3].map(n => E.numMark(n + Math.max(0, (+S.bibNumStart || 1) - 1), S.bibNum, numCfg())).join('  '); };
+    const row = el('div', { class: 'num-custom' });
+    if (S.bibNum === 'custom') {
+      const fmtIn = el('input', { type: 'text', class: 'sm', spellcheck: 'false', 'aria-label': '编号格式', oninput: e => { S.bibNumFmt = e.target.value; saveSet(); showPrev(); renderBibBody(); } }); fmtIn.value = numCfg().fmt;
+      row.append(el('label', { class: 'opt' }, el('span', {}, '编号格式'), fmtIn),
+        el('label', { class: 'opt' }, el('span', {}, '数字样式'), el('select', { class: 'sm', onchange: e => { S.bibNumDigits = e.target.value; saveSet(); showPrev(); renderBibBody(); } },
+          E.DIGIT_STYLES.map(([v, t]) => el('option', { value: v, selected: v === numCfg().digits }, t)))));
+    }
+    const startIn = el('input', { type: 'number', min: 1, class: 'sm num-start', 'aria-label': '起始编号', oninput: e => { S.bibNumStart = Math.max(1, parseInt(e.target.value, 10) || 1); saveSet(); showPrev(); renderBibBody(); } }); startIn.value = S.bibNumStart || 1;
+    row.append(el('label', { class: 'opt' }, el('span', {}, '起始编号'), startIn), preview);
+    if (S.bibNum === 'custom') row.append(el('span', { class: 'muted tiny' }, '# 代表序号，如“［#］”“第#条”“#）”'));
+    showPrev(); box.append(row);
+  }
 }
-function renderBib() {
+function renderBib() { renderBibOpts(); renderBibBody(); }
+const numCfg = () => ({ fmt: S.bibNumFmt == null ? '[#]' : S.bibNumFmt, digits: S.bibNumDigits || 'arabic' });
+function renderBibBody() {
   const src = bibSrc();
   $('#bibScope').textContent = !lib.length ? '' : sel.size ? `已选 ${sel.size} 条` : libTag || libQuery ? `筛选出 ${src.length} 条` : `全部 ${lib.length} 条`;
-  renderBibOpts();
   const box = $('#bibOut'); box.innerHTML = '';
   if (!src.length) { box.append(el('div', { class: 'muted small', text: lib.length ? '没有符合条件的文献。' : '文献库为空。' })); bibCache = null; return; }
   const g = X.bibliography(src, Object.assign(opts(), { bibGroup: S.bibGroup, bibSort: S.bibSort }));
   const two = S.bibGroup === 'catlang' || S.bibGroup === 'langcat';
   const restart = S.bibRestart === 'inner' && two ? 'inner' : S.bibRestart && S.bibRestart !== '0' ? 'top' : '';
-  const secs = E.layoutBib(g, { num: S.bibNum, restart, heading: S.bibHead });
+  const secs = E.layoutBib(g, { num: S.bibNum, restart, heading: S.bibHead, start: S.bibNumStart, custom: numCfg() });
   for (const sec of secs) {
     if (sec.title) box.append(el('h4', { text: sec.title }));
     if (sec.sub) box.append(el('h5', { text: sec.sub }));
@@ -1529,5 +1631,6 @@ if (D) {
   })();
 }
 if (S.updateCheck) setTimeout(() => checkUpdate(false), 3000);
+if (!store.get('introSeen', false)) setTimeout(showIntro, 400);   // 首次打开时显示使用说明
 const lastPage = store.get('page', 'gen'); if (lastPage !== 'gen' && $('#pg-' + lastPage)) showPage(lastPage);
 })();

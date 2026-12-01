@@ -77,7 +77,34 @@ function loadPdfJs() {
   });
   return pdfReady;
 }
-async function readPdf(buf, maxPages = 6) {
+/* ---------- 扫描版 PDF：用系统自带的文字识别（仅桌面版） ---------- */
+/** 页面文字是否可用：太少、乱码（汉字很多但几乎没有“的、是、在”等常用字）都视为不可用 */
+function textUsable(text) {
+  const t = String(text || '');
+  const cjk = (t.match(/[\u4e00-\u9fff]/g) || []).length, letters = (t.match(/[A-Za-z]/g) || []).length;
+  if (cjk + letters < 40) return false;
+  if (cjk >= 200 && (t.match(/[的是在了和法与为不之中]/g) || []).length / cjk < 0.012) return false;
+  const bad = (t.match(/[\uFFFD\u25A1\uE000-\uF8FF]/g) || []).length;
+  return bad / t.length < 0.2;
+}
+async function ocrPage(page) {
+  const vp0 = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: Math.min(3, 1800 / vp0.width) });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+  const lines = await root.desktop.ocr(new Uint8Array(await blob.arrayBuffer()));
+  canvas.width = canvas.height = 0;
+  const H = vp0.height || 842;
+  // 行高约为字号的 1.2 倍，换算成与文字层相同的“磅”
+  return (lines || []).filter(l => l.text && l.text.trim()).sort((a, b) => a.y - b.y || a.x - b.x)
+    .map(l => ({ str: l.text.trim(), size: Math.round(l.h * H / 1.2 * 10) / 10, ry: Math.max(0, Math.min(1, l.y)), conf: l.conf }));
+}
+const canOcr = () => !!(root.desktop && root.desktop.ocr);
+async function readPdf(buf, maxPages = 6, opt) {
+  opt = opt || {};
   const lib = await loadPdfJs();
   const pdf = await lib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
   let info = {}, xmp = '';
@@ -113,7 +140,17 @@ async function readPdf(buf, maxPages = 6) {
     pageLines.push(ordered);
     text += ordered.map(r => r.str).join('\n') + '\n\f\n';
   }
-  return { text, lines: (pageLines[0] || []).slice(0, 60), pageLines, info, xmp, pages: pdf.numPages };
+  // 没有可用文字（扫描版、字体无法解码）时，渲染前几页交给系统文字识别
+  let ocr = 0, ocrErr = '';
+  if (canOcr() && (opt.ocr || !textUsable(text.split('\f').slice(0, 2).join('')))) {
+    try {
+      if (opt.onOcr) opt.onOcr();
+      const n = Math.min(3, pdf.numPages);
+      for (let i = 1; i <= n; i++) { pageLines[i - 1] = await ocrPage(await pdf.getPage(i)); ocr++; }
+      text = pageLines.map(ls => ls.map(r => r.str).join('\n')).join('\n\f\n') + '\n\f\n';
+    } catch (e) { ocrErr = String(e && e.message || e); }
+  }
+  return { text, lines: (pageLines[0] || []).slice(0, 60), pageLines, info, xmp, pages: pdf.numPages, ocr, ocrErr };
 }
 
 /* ---------- 网页（另存的 .html / .htm / .mhtml 文本部分） ---------- */
@@ -136,12 +173,12 @@ function readHtml(str) {
 }
 
 /** 读取一个文件，返回可交给 metaFromDoc 或 AI 的材料 */
-async function readFile(file) {
+async function readFile(file, opt) {
   const name = file.name, ext = (name.match(/\.([a-z0-9]+)$/i) || [])[1] ? name.match(/\.([a-z0-9]+)$/i)[1].toLowerCase() : '';
   const base = { name, ext, size: file.size };
   if (['caj', 'kdh', 'nh', 'teb'].includes(ext)) throw new Error('CAJ/KDH 是知网专有格式，无法读取。请在知网下载 PDF 版，或导出题录（EndNote/RIS）后导入');
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic'].includes(ext)) throw new Error('暂不支持图片，请使用 PDF 或文字版文件');
-  if (ext === 'pdf') { const buf = await file.arrayBuffer(); return Object.assign(base, await readPdf(buf), { kind: 'pdf', buf }); }
+  if (ext === 'pdf') { const buf = await file.arrayBuffer(); return Object.assign(base, await readPdf(buf, 6, opt), { kind: 'pdf', buf }); }
   if (ext === 'docx') { const buf = await file.arrayBuffer(); return Object.assign(base, await readDocx(buf), { kind: 'docx' }); }
   if (ext === 'doc') throw new Error('旧版 .doc 无法直接读取，请另存为 .docx 或 PDF');
   const str = await file.text();
@@ -163,5 +200,5 @@ async function readManuscript(file) {
   return { name: file.name, buf, kind, notes, xml: z[C.KIND[kind].part] };
 }
 
-root.CiteFiles = { readFile, unzip, readDocx, readHtml, loadPdfJs, readManuscript };
+root.CiteFiles = { readFile, unzip, readDocx, readHtml, loadPdfJs, readManuscript, textUsable, canOcr };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

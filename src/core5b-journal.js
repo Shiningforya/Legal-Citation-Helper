@@ -106,7 +106,7 @@ function parseCNGeneric(s0) {
     if (tw) { d.style = 'vq'; if (vol) d.volume = vol; }
     if (!issue) notes.push('没有找到期号，请补充');
     // Zotero / APA / MLA 等参考文献格式中的页码范围是文章起止页（第48条）
-    if (page && !explicit && /[-–—～~]/.test(page)) { notes.push(`原引注中的“${page.replace(/\s+/g, '')}”是文章起止页，已略去；引用特定内容时请补充页码（第48条）`); d.page = ''; page = ''; }
+    if (page && !explicit && /[-–—～~]/.test(page)) notes.push(`页码“${page.replace(/\s+/g, '')}”可能是文章起止页，引用特定内容时请改为所引的具体页码（第48条）`);
     Object.assign(d, { journal: jname, year, issue, page });
     return { type: 'cn_article', data: d, conf: jm || issue ? 'high' : 'mid', via: '中文引注（通用识别）', notes };
   }

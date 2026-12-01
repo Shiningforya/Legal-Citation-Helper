@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 导入、识别（OCR）、同步时，窗口在后台也不被系统“App Nap”降速 -->
+  <key>NSAppSleepDisabled</key>
+  <true/>
+</dict>
+</plist>

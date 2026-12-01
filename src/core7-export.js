@@ -9,8 +9,34 @@ const U = root.CiteUtil, P = root.CitePeople, T = root.CiteTypes;
 const { clean, hasCJK, yearOf } = U;
 
 /* ---------- 编号与分组标题 ---------- */
-const NUM_STYLES = [['none', '不编号'], ['square', '[1]'], ['dot', '1.'], ['paren', '(1)'], ['cnparen', '（1）'], ['rparen', '1)'], ['fwsquare', '［1］']];
-function numMark(n, style) {
+const NUM_STYLES = [['none', '不编号'], ['square', '[1]'], ['dot', '1.'], ['paren', '(1)'], ['cnparen', '（1）（全角）'], ['rparen', '1)'], ['fwsquare', '［1］（全角）'], ['custom', '自定义…']];
+/* 自定义编号（类似 Word 的“定义新编号格式”）：格式中的 # 换成按“数字样式”书写的序号 */
+const DIGIT_STYLES = [['arabic', '1, 2, 3'], ['arabic2', '01, 02, 03'], ['cn', '一, 二, 三'], ['circled', '①, ②, ③'], ['roman', 'I, II, III'], ['romanLower', 'i, ii, iii'], ['alpha', 'A, B, C'], ['alphaLower', 'a, b, c']];
+const CN_D = '零一二三四五六七八九';
+function cnNumber(n) {
+  if (n <= 0) return String(n);
+  if (n < 10) return CN_D[n];
+  if (n < 100) return (n >= 20 ? CN_D[Math.floor(n / 10)] : '') + '十' + (n % 10 ? CN_D[n % 10] : '');
+  if (n < 1000) return CN_D[Math.floor(n / 100)] + '百' + (n % 100 === 0 ? '' : n % 100 < 10 ? '零' + CN_D[n % 10] : (n % 100 < 20 ? '一' : '') + cnNumber(n % 100));
+  return String(n);
+}
+function roman(n) { if (n <= 0 || n >= 4000) return String(n); const v = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]; let s = ''; for (const [k, r] of v) while (n >= k) { s += r; n -= k; } return s; }
+function alpha(n) { let s = ''; while (n > 0) { n--; s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26); } return s; }
+function circledNum(n) { if (n >= 1 && n <= 20) return String.fromCharCode(0x2460 + n - 1); if (n >= 21 && n <= 35) return String.fromCharCode(0x3251 + n - 21); if (n >= 36 && n <= 50) return String.fromCharCode(0x32B1 + n - 36); return '(' + n + ')'; }
+function digits(n, style) {
+  switch (style) {
+    case 'arabic2': return String(n).padStart(2, '0');
+    case 'cn': return cnNumber(n);
+    case 'circled': return circledNum(n);
+    case 'roman': return roman(n);
+    case 'romanLower': return roman(n).toLowerCase();
+    case 'alpha': return alpha(n);
+    case 'alphaLower': return alpha(n).toLowerCase();
+    default: return String(n);
+  }
+}
+function numMark(n, style, custom) {
+  if (style === 'custom') { const c = custom || {}; const fmt = String(c.fmt == null ? '[#]' : c.fmt); const d = digits(n, c.digits); return fmt.includes('#') ? fmt.replace('#', d) : fmt + d; }
   switch (style) {
     case 'square': return '[' + n + ']';
     case 'dot': return n + '.';
@@ -29,23 +55,24 @@ const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '
  */
 function layoutBib(groups, cfg) {
   cfg = cfg || {};
-  let n = 0, gi = 0, si = 0, prev = null;
+  const first = Math.max(0, (parseInt(cfg.start, 10) || 1) - 1);   // 起始编号
+  let n = first, gi = 0, si = 0, prev = null;
   const show = cfg.heading !== 'none';
   // restart：'top' 每个一级分组重新编号；'inner'（或 true）每个最小分组重新编号；否则连续编号
   const mode = cfg.restart === true ? 'inner' : cfg.restart || '';
   return groups.map(g => {
-    if (mode === 'inner') n = 0;
+    if (mode === 'inner') n = first;
     let title = '', sub = '';
     if (g.group !== prev) {   // 一级标题只在进入新的一级分组时出现
-      if (mode === 'top') n = 0;
+      if (mode === 'top') n = first;
       prev = g.group; si = 0;
       if (g.group) { if (show) title = cfg.heading === 'cn' ? (CN_NUM[gi] || gi + 1) + '、' + g.group : g.group; gi++; }
     }
     if (g.sub) { if (show) sub = cfg.heading === 'cn' ? '（' + (CN_NUM[si] || si + 1) + '）' + g.sub : g.sub; si++; }
-    return { title, sub, items: g.items.map(it => ({ mark: numMark(++n, cfg.num), text: it.text })) };
+    return { title, sub, items: g.items.map(it => ({ mark: numMark(++n, cfg.num, cfg.custom), text: it.text })) };
   });
 }
-const lineOf = it => (it.mark ? it.mark + (/[）］]$/.test(it.mark) ? '' : ' ') : '');   // 全角括号自带间距
+const lineOf = it => (it.mark ? it.mark + (/[）］】〕」』、．：]$|[\u2460-\u2473\u3251-\u325F\u32B1-\u32BF]$/.test(it.mark) ? '' : ' ') : '');   // 全角括号自带间距
 function bibText(secs) {
   const out = [];
   secs.forEach((s, i) => {
@@ -252,5 +279,5 @@ function toBibTeX(entries) {
   }).join('\n\n') + '\n';
 }
 
-root.CiteExport = { NUM_STYLES, numMark, layoutBib, bibText, bibHTML, bibMarkdown, richToMd, richRuns, docx, bibParas, zipWrite, zipList, zipReplace, crc32, toRecord, toRIS, toBibTeX, xesc };
+root.CiteExport = { NUM_STYLES, DIGIT_STYLES, digits, numMark, layoutBib, bibText, bibHTML, bibMarkdown, richToMd, richRuns, docx, bibParas, zipWrite, zipList, zipReplace, crc32, toRecord, toRIS, toBibTeX, xesc };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

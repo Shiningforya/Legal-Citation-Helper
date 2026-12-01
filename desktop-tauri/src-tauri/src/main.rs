@@ -1,6 +1,8 @@
 // 法学引注助手 · 桌面版（Tauri，使用系统自带浏览器内核）
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ocr;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -384,6 +386,14 @@ fn note_read(app: AppHandle, a: FileArgs) -> Result<String, String> {
     fs::read_to_string(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "笔记文件不存在".into() } else { e.to_string() })
 }
 
+/// 文字识别：请求体为页面渲染出的 PNG，返回每一行的文字与位置
+#[tauri::command]
+async fn ocr_image(request: tauri::ipc::Request<'_>) -> Result<Vec<ocr::OcrLine>, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("需要图片数据".into()) };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || ocr::recognize(&bytes)).await.map_err(|e| e.to_string())?
+}
+
 /// 在浏览器中打开本项目的 GitHub 页面（检查更新用；只允许这个地址）
 #[tauri::command]
 fn open_release_page(url: String) -> String {
@@ -522,6 +532,15 @@ fn smoke_report(app: AppHandle, report: Value) {
     }
 }
 
+/// 自检进度（仅在设置了 LCI_SMOKE 时输出到终端）
+#[tauri::command]
+fn smoke_progress(msg: String) {
+    if std::env::var("LCI_SMOKE").is_ok() {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 86400).unwrap_or(0);
+        println!("PROGRESS {:02}:{:02}:{:02} {msg}", t / 3600, t / 60 % 60, t % 60);
+    }
+}
+
 /* ---------------- 启动 ---------------- */
 fn init_script(app: &AppHandle, data: &AppData) -> String {
     let store = data.store.lock().unwrap().clone();
@@ -605,7 +624,7 @@ fn main() {
             store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
             open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
             note_create, note_write, note_read, dav_upload, dav_download, file_stat,
-            libdata_read, libdata_write, libdata_conflicts, open_release_page
+            libdata_read, libdata_write, libdata_conflicts, open_release_page, ocr_image, smoke_progress
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

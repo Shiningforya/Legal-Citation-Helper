@@ -254,7 +254,7 @@ function metaFromDoc(doc) {
   const emb = pmStrong && pm.journal && pm.year ? null : embeddedCitation(text);
   if (emb) {
     if (lab.doi) emb.doi = lab.doi;
-    if (emb.type === 'cn_article' && emb.data.page && /-/.test(emb.data.page)) emb.data.page = '';
+    if (emb.type === 'cn_article' && emb.data.page && /-/.test(emb.data.page)) emb.notes = (emb.notes || []).concat(`页码“${emb.data.page}”可能是文章起止页，引用特定内容时请改为所引的具体页码（第48条）`);
     if (pm && /article/.test(emb.type)) {   // 用元数据补齐引用格式中缺少的项
       const e = emb.data;
       if (!e.journal && pm.journal) e.journal = pm.journal;

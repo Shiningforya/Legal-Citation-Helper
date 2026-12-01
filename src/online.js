@@ -118,7 +118,7 @@ async function byISBN(isbn) {
     if (v) { const r = mk(v.title, v.subtitle, v.authors || [], v.publisher, v.publishedDate, 'Google Books'); if (r) return r; }
   } catch (e) { err = err || e; }
   if (err && !(err.message || '').startsWith('HTTP 4')) throw new Error('无法连接书目数据库（' + (err.message || '网络不可用') + '）');
-  throw new Error('没有找到这个 ISBN 的书目数据' + (code.startsWith('9787') ? '（国内图书收录较少，可改用一句话描述）' : ''));
+  throw new Error('没有找到这个 ISBN 的书目数据' + (code.startsWith('9787') ? '（国内图书收录较少，可改用自然语言描述）' : ''));
 }
 
 /** 查询：有 DOI 直接取；否则按标题检索并挑选最匹配的一条 */
@@ -154,6 +154,7 @@ function needsCheck(r) {
   if (!r || !r.data) return false;
   const d = r.data, t = r.type;
   if (r.doi) return true;
+  if ((r.unsure || []).length) return true;   // 有待确认的字段时，先联网尝试印证
   if (/article/.test(t)) return !d.authors || !d.journal || !d.year || (t === 'cn_article' && !d.issue && d.style !== 'vq');
   if (/book/.test(t)) return !d.authors || !d.publisher || !d.year;
   if (t === 'cn_thesis') return !d.authors || !d.school || !d.year;
@@ -171,7 +172,28 @@ async function verify(r) {
   const out = Object.assign({}, r, { data: Object.assign({}, d), notes: (r.notes || []).slice() });
   const zh = hasCJK(hit.title);
   const filled = [];
-  const set = (k, v, label) => { if (v && !clean(out.data[k])) { out.data[k] = String(v); filled.push(label); } };
+  out.unsure = (r.unsure || []).map(u => Object.assign({}, u));
+  const set = (k, v, label) => {
+    if (v && !clean(out.data[k])) {
+      out.data[k] = String(v); filled.push(label);
+      if (['journal', 'year', 'issue', 'volume', 'authors'].includes(k)) out.unsure.push({ k, why: `由联网记录（${hit.source}）补充，未能与文件内容核对` });
+    }
+  };
+  // 已有但待确认的字段：联网记录相同则视为已印证，不同则写明差异
+  const same = (k, a, b) => {
+    if (!a || !b) return null;
+    if (k === 'title') return sim(a, b) >= 0.95;
+    if (k === 'authors') { const f = s => clean(String(s).split(/[、,，;；&]| and /)[0]).toLowerCase(); const A = f(a), B = f(b); return !!A && (A === B || A.endsWith(B.split(/\s+/).pop()) || B.endsWith(A.split(/\s+/).pop())); }
+    if (k === 'journal') return norm(X.canonJournal ? X.canonJournal(a).name : a) === norm(X.canonJournal ? X.canonJournal(b).name : b) || norm(a).replace(/^the/, '') === norm(b).replace(/^the/, '');
+    return String(a).replace(/^0+/, '') === String(b).replace(/^0+/, '');
+  };
+  const hitVal = { title: hit.title, authors: hit.authors.join('、'), journal: hit.journal, year: hit.year, issue: hit.issue };
+  out.unsure = out.unsure.filter(u => {
+    const ok = same(u.k, out.data[u.k], hitVal[u.k]);
+    if (ok === true) { out.notes.push(`“${{ title: '标题', authors: '作者', journal: '期刊', year: '年份', issue: '期号' }[u.k] || u.k}”与联网记录一致，已印证`); return false; }
+    if (ok === false) u.why += `；联网记录为“${hitVal[u.k]}”`;
+    return true;
+  });
   // 类型推测有误时，按书目数据纠正
   const guessed = (r.notes || []).some(n => /类型为推测/.test(n));
   if (hit.kind === 'journal-article' || hit.kind === 'article') { if (!/article/.test(out.type) || guessed) out.type = zh ? 'cn_article' : 'en_article'; }
@@ -191,7 +213,7 @@ async function verify(r) {
   if (hit.doi) out.doi = hit.doi;
   out.checked = hit.source;
   const dd = out.data;
-  out.conf = dd.title && dd.authors && dd.year && (dd.journal || dd.publisher || dd.school) ? 'high' : out.conf;
+  out.conf = dd.title && dd.authors && dd.year && (dd.journal || dd.publisher || dd.school) && !out.unsure.length ? 'high' : out.conf === 'high' && out.unsure.length ? 'mid' : out.conf;
   return out;
 }
 

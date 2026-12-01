@@ -34,6 +34,7 @@
     pickFilesAsFiles: async () => Promise.all((await inv('pick_files')).map(readAsFile)),
     confirm: message => inv('confirm_dialog', { message }),
     openReleasePage: url => inv('open_release_page', { url }),
+    ocr: png => window.__TAURI_INTERNALS__.invoke('ocr_image', png),   // 系统自带的文字识别（macOS Vision / Windows OCR）
     saveFile: (name, content) => (content instanceof Uint8Array
       ? window.__TAURI_INTERNALS__.invoke('save_bytes', content, { headers: { 'x-name': encodeURIComponent(name) } })
       : inv('save_file', { name, content })),
@@ -122,6 +123,35 @@
     r.libdata = (w.mtime > 0) + ' / 读回 ' + SY.parseLibFile(rd.text).entries.length + ' 条 / 冲突副本 ' + cf.map(c => c[0]).join(',');
     return r;
   }
+  async function ocrEval(D, rows) {
+    const X = window.CiteParse, F = window.CiteFiles;
+    const norm = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+    const canonJ = s => norm((X.canonJournal ? X.canonJournal(String(s || '').normalize('NFKC')) : { name: s }).name || s);
+    const fields = ['title', 'author', 'journal', 'year', 'issue'];
+    const res = {};
+    for (const mode of ['file', 'bare']) res[mode] = { n: 0, ocr: 0, ok: Object.fromEntries(fields.map(f => [f, 0])), silent: [], flaggedOk: 0 };
+    for (const r of rows) {
+      let file; try { file = await D.readAsFile(r.path); } catch (e) { continue; }
+      inv('smoke_progress', { msg: `${rows.indexOf(r) + 1}/${rows.length} ${r.path.split('/').pop().slice(0, 30)}` });
+      for (const mode of ['file', 'bare']) {
+        const st = res[mode]; st.n++;
+        let m = null;
+        try { const doc = await F.readFile(new File([file], mode === 'file' ? r.path.split('/').pop() : 'download.pdf'), { onOcr: () => inv('smoke_progress', { msg: '  OCR ' + mode }) }); if (doc.ocr) st.ocr++; m = X.metaFromDoc(doc); } catch (e) { inv('smoke_progress', { msg: '  错误 ' + (e && e.message) }); continue; }
+        const d = (m && m.data) || {}, uns = new Set(((m && m.unsure) || []).map(u => u.k));
+        const ok = { title: !!d.title && norm(d.title) === norm(r.title), author: !!d.authors && norm(String(d.authors).split(/[、,，;；]/)[0]) === norm(String(r.authors).split('、')[0]),
+          journal: !!d.journal && canonJ(d.journal) === canonJ(r.journal), year: String(d.year || '') === String(r.year || ''), issue: !r.issue || String(d.issue || '').replace(/^0+/, '') === String(r.issue).replace(/^0+/, '') };
+        fields.forEach(f => { if (ok[f]) st.ok[f]++; });
+        if (mode === 'file' && !ok.title) (st.wrongTitle = st.wrongTitle || []).push(`${d.title || '（无）'} ← 应为 ${r.title}${uns.has('title') ? '（已标待确认）' : ''}`);
+        for (const [f, k] of [['title', 'title'], ['author', 'authors'], ['journal', 'journal'], ['year', 'year'], ['issue', 'issue']]) {
+          if (!d[k]) continue;
+          if (!ok[f] && !uns.has(k)) st.silent.push(`${f}：${r.path.split('/').pop().slice(0, 26)} → ${d[k]}（应为 ${f === 'author' ? r.authors : r[f]}）`);
+          if (ok[f] && uns.has(k)) st.flaggedOk++;
+        }
+      }
+    }
+    for (const mode of ['file', 'bare']) { const st = res[mode]; st.pct = fields.map(f => `${f} ${Math.round(100 * st.ok[f] / Math.max(1, st.n))}%`).join('  '); st.silentCount = st.silent.length; st.silent = st.silent.slice(0, 15); delete st.ok; }
+    return res;
+  }
   // 开发自检（仅在设置了 LCI_SMOKE 环境变量时运行，只操作该临时目录）
   if (INIT.smoke) window.addEventListener('load', () => setTimeout(async () => {
     const D = window.desktop, out = { desktop: true, platform: D.platform };
@@ -146,6 +176,9 @@
       // 同步自检：自检目录中有 dav.json（{ "server": "http://127.0.0.1:端口/", "user", "pass" }）时运行
       let dav = null; try { dav = JSON.parse(await (await D.readAsFile(INIT.smoke + '/dav.json')).text()); } catch (e) { /* 没有则跳过 */ }
       if (dav) out.sync = await syncSmoke(D, dav);
+      // 识别评测：自检目录中有 ocr-eval.json（[{ path, title, authors, journal, year, issue }]）时运行
+      let ev = null; try { ev = JSON.parse(await (await D.readAsFile(INIT.smoke + '/ocr-eval.json')).text()); } catch (e) { /* 没有则跳过 */ }
+      if (ev) out.ocrEval = await ocrEval(D, ev);
     } catch (e) { out.error = String(e && e.message || e); }
     inv('smoke_report', { report: out });
   }, 600));

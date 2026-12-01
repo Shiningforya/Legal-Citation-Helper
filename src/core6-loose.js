@@ -1,5 +1,5 @@
 /* ==========================================================
- * 核心模块（六）：一句话拆解、文献元信息提取（规则版，离线）
+ * 核心模块（六）：自然语言拆解、文献元信息提取（规则版，离线）
  * ========================================================== */
 (function (root) {
 'use strict';
@@ -21,7 +21,7 @@ const looksPerson = t => {
   return parts.length <= 6 && parts.every(p => /^[一-鿿]{2,4}$/.test(p) || /^[一-鿿]{1,3}某{1,2}$/.test(p));
 };
 
-/* ---------------- 一句话拆解：中文 ---------------- */
+/* ---------------- 自然语言拆解：中文 ---------------- */
 function looseCN(raw) {
   let s = ' ' + clean(raw).replace(/[。]$/, '') + ' ';
   const d = {}; const notes = [];
@@ -103,10 +103,10 @@ function looseCN(raw) {
   if (type === 'cn_book' && !d.publisher) notes.push('没有找到出版社，请补充');
   if (type === 'cn_article' && !d.journal) notes.push('没有找到期刊名称，请补充');
   if (type === 'cn_book' && d.translators && !/[［\[]/.test(d.authors || '')) notes.push('译著的外籍作者请补充国籍，如“[美]富勒”');
-  return { type, data: d, conf: 'mid', via: '一句话拆解', notes };
+  return { type, data: d, conf: 'mid', via: '自然语言拆解', notes };
 }
 
-/* ---------------- 一句话拆解：英文 ---------------- */
+/* ---------------- 自然语言拆解：英文 ---------------- */
 function looseEN(raw) {
   let s = ' ' + clean(raw) + ' ';
   const d = {}; let kind = '';
@@ -130,10 +130,10 @@ function looseEN(raw) {
   if (!d.title) return null;
   if (kind === 'article') { d.first = d.page || ''; delete d.page; }
   const type = { article: 'en_article', web: 'en_web', book: 'en_book' }[kind || 'book'];
-  return { type, data: d, conf: 'mid', via: '一句话拆解', notes: toks.length ? ['以下内容未能归入字段：' + toks.join('、')] : [] };
+  return { type, data: d, conf: 'mid', via: '自然语言拆解', notes: toks.length ? ['以下内容未能归入字段：' + toks.join('、')] : [] };
 }
 
-/** 一句话 / 任意文本 → 字段。先尝试严格识别，再做宽松拆解 */
+/** 自然语言 / 任意文本 → 字段。先尝试严格识别，再做宽松拆解 */
 const SHORT_CITE = /^(?:参见|又见|另见|见)?\s*(?:同上|同前|前引|前注|上引|Ibid\b|Id\.|supra\b)/i;
 function parseLoose(text) {
   const raw = String(text || '').trim();
@@ -143,10 +143,10 @@ function parseLoose(text) {
   if (strict && strict.conf === 'high') return strict;
   let loose = null;
   try { loose = hasCJK(raw) ? looseCN(raw) : looseEN(raw); } catch (e) { loose = null; }
-  // 规则识别结果不比一句话拆解差时（如 Bluebook 图书缺出版社而置信度为中），仍用规则识别结果
+  // 规则识别结果不比自然语言拆解差时（如 Bluebook 图书缺出版社而置信度为中），仍用规则识别结果
   const score = r => (r && r.data ? Object.values(r.data).filter(v => String(v || '').trim()).length + (r.data.title && (r.data.authors || r.data.editors) ? 2 : 0) : -1);
   if (strict && strict.conf !== 'low' && score(strict) >= score(loose)) return strict;
-  if (loose) { loose.notes = ['按一句话拆解推测，请核对各字段'].concat(loose.notes || []); return loose; }
+  if (loose) { loose.notes = ['按自然语言拆解推测，请核对各字段'].concat(loose.notes || []); return loose; }
   return strict;
 }
 
@@ -275,7 +275,7 @@ function typeCatalog() {
     return `- ${id}｜${t.label}｜${fs.join('；')}`;
   }).join('\n');
 }
-const AI_SYSTEM = () => `你是法学文献著录助手。任务：从用户给出的文字（可能是一句话描述、一条其他格式的引注，或一篇文献首页的文字）中识别文献类型，并把信息拆解到字段里。格式化由程序按《法学引注手册》完成，你只负责准确拆解字段。
+const AI_SYSTEM = () => `你是法学文献著录助手。任务：从用户给出的文字（可能是自然语言描述、一条其他格式的引注，或一篇文献首页的文字）中识别文献类型，并把信息拆解到字段里。格式化由程序按《法学引注手册》完成，你只负责准确拆解字段。
 
 规则：
 1. 只填写材料中明确出现或能直接推定的信息，不要编造；拿不准的字段留空，并在 notes 里说明。

@@ -342,9 +342,9 @@ function parseGBT(s0) {
     const j = (segs.join('. ')).match(/^(.+?)\s*[,，]\s*(\d{4})\s*(?:[,，]\s*)?(?:(\d+)\s*)?(?:[(（]\s*([^)）]*?)\s*[)）])?\s*(?:[:：]\s*(.+?))?\s*$/);
     if (!j) return null;
     let pages = cleanGbtPages(j[5], notes);
-    // GB/T 参考文献中的页码范围是文章起止页，不是所引页码（第48条）
+    // GB/T 参考文献中的页码范围通常是文章起止页：保留，并提示改为所引页码（第48条）
     const span = zh && pages && /[-–—～~]/.test(pages);
-    if (span) { notes.push(`原引注中的“${pages}”是文章起止页，已略去；引用特定内容时请补充页码（第48条）`); pages = ''; }
+    if (span) notes.push(`页码“${pages}”可能是文章起止页，引用特定内容时请改为所引的具体页码（第48条）`);
     if (zh) { type = 'cn_article'; Object.assign(d, { authors, title, journal: j[1], year: j[2], issue: (j[4] || '').replace(/^0+(?=\d)/, ''), page: pages }); if (j[3]) { d.volume = j[3]; } }
     else { type = 'en_article'; Object.assign(d, { authors, title, journal: j[1], year: j[2], volume: j[3] || '', issue: j[4] || '', first: (pages || '').split('-')[0] }); if (pages && /-/.test(pages)) notes.push('GB/T页码为文章起止页，写法①只保留首页'); }
     if (pages && zh && !span) notes.push('GB/T中的页码通常为文章起止页；如这是所引内容的页码可保留，否则请改为具体页码');
@@ -573,9 +573,9 @@ function recToItem(r) {
   else if (/news|newspaper/.test(k)) { type = zh ? 'cn_newspaper' : 'en_news'; d = { authors, title: r.title, paper: r.journal, date: r.date || r.year, edition: r.issue || '' }; }
   else if (/elec|web|online|misc/.test(k) && r.url) { type = zh ? 'cn_web' : 'en_web'; d = { authors, title: r.title, site: guessSite(r.url), date: r.date || '', url: r.url }; }
   else if (/conf|proceed/.test(k)) { type = zh ? 'cn_chapter' : 'en_chapter'; d = { authors, title: r.title, book: r.journal || r.booktitle, publisher: r.publisher, year: r.year }; }
-  else { type = zh ? 'cn_article' : 'en_article'; d = zh ? { authors, title: r.title, journal: r.journal, year: r.year, issue: String(r.issue || '').replace(/^0+(?=\d)/, ''), page: '' } : { authors, title: r.title, journal: r.journal, volume: r.volume || '', issue: r.issue || '', first: String(pg).split('-')[0], year: r.year }; }
+  else { type = zh ? 'cn_article' : 'en_article'; d = zh ? { authors, title: r.title, journal: r.journal, year: r.year, issue: String(r.issue || '').replace(/^0+(?=\d)/, ''), page: pg } : { authors, title: r.title, journal: r.journal, volume: r.volume || '', issue: r.issue || '', first: String(pg).split('-')[0], year: r.year }; }
   const notes = [];
-  if (zh && pg && /article|chapter/.test(type)) notes.push(`导入数据的页码“${pg}”为文章起止页，已略去；如引用特定内容请补充页码`);
+  if (zh && pg && /article|chapter/.test(type)) notes.push(`页码“${pg}”是题录中的文章起止页，引用特定内容时请改为所引的具体页码（第48条）`);
   if (zh && type === 'cn_chapter' && !d.edRole) { d.edRole = '主编'; }
   return { type, data: d, conf: 'high', via: r.via, notes };
 }

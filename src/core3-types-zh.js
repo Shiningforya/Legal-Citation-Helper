@@ -79,7 +79,7 @@ function pubCN(d, ctx, suffix) {
   if (!yr) ctx.warn('缺少出版年份', '第41条');
   if (/自版$/.test(p)) return yr + '年' + p;
   if (/[“”"]?国立|中央/.test(p)) ctx.warn('台湾地区机构名称不使用“国立”“中央”等表述，无法变通的加引号', '第47条');
-  return p + (yr ? yr + '年' + (mon ? +mon[0] + '月' : '') + suffix : '');
+  return (p || '〔出版社〕') + (yr ? yr + '年' + (mon ? +mon[0] + '月' : '') + suffix : '');
 }
 function journalCN(j, ctx) {
   let s = cnText(stripBook(j));
@@ -177,7 +177,7 @@ def('cn_article', {
     }
     if (!y) ctx.warn('缺少年份', '第43条');
     if (!n && st !== 'vq') ctx.warn('缺少期号', '第43条');
-    s += '，载《' + j + '》' + info;
+    s += '，载《' + (j || '〔期刊名称〕') + '》' + info;
     const pg = pagesCN(d.page); if (pg) s += '，' + pg;
     return s;
   },
@@ -205,7 +205,7 @@ def('cn_chapter', {
     const eds = P.fmtCNPeople(ep, ctx, ctx.opts);
     const b = cnTitle(d.book);
     if (!b) ctx.err('缺少文集名称', '第42条');
-    s += '，载' + (eds ? eds + edRole + '：' : '') + '《' + b + '》';
+    s += '，载' + (eds ? eds + edRole + '：' : '') + '《' + (b || '〔文集名称〕') + '》';
     const ev = edCN(d.edition) + volCN(d.volume);
     if (ev) s += d.jikan ? ev : '（' + ev + '）';
     const pub = pubCN(d, ctx); if (pub) s += '，' + pub;
@@ -275,7 +275,7 @@ def('cn_thesis', {
     let s = (a ? a + '：' : '') + '《' + cnTitle(d.title) + '》';
     const sc = cnText(d.school); if (!sc) ctx.err('缺少学位授予单位', '第64条');
     const y = yearOf(d.year); if (!y) ctx.warn('缺少答辩年份', '第64条');
-    s += '，' + sc + (y ? y + '年' : '') + (d.degree || '博士') + '学位论文';
+    s += '，' + (sc || '〔学位授予单位〕') + (y ? y + '年' : '') + (d.degree || '博士') + '学位论文';
     const pg = pagesCN(d.page); if (pg) s += '，' + pg;
     return s;
   },

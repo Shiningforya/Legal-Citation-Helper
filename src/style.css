@@ -389,3 +389,28 @@ span.tag { cursor: default; }
 .upd-banner .upd-note { flex-basis: 100%; }
 .upd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .upd-banner .icon-btn { width: 28px; height: 28px; font-size: 18px; }
+
+/* ---------- 3.3：待确认字段的确认对话框 ---------- */
+.cf-bg { position: fixed; inset: 0; z-index: 80; background: rgba(0, 0, 0, .38); display: flex; align-items: center; justify-content: center; padding: 20px; animation: fade .15s; }
+.cf { width: min(640px, 100%); max-height: min(720px, calc(100vh - 40px)); display: flex; flex-direction: column; gap: 10px; background: var(--surface); border-radius: 18px; box-shadow: var(--shadow-pop); padding: 20px 22px; }
+.cf h3 { margin: 0; font: 600 18px/1.3 var(--display); color: var(--red); }
+.cf p { margin: 0; line-height: 1.55; }
+.cf-list { overflow: auto; display: grid; gap: 10px; min-height: 0; }
+.cf-item { border-radius: 12px; background: var(--red-soft); padding: 10px 12px; display: grid; gap: 6px; }
+.cf-file { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); word-break: break-all; }
+.cf-file svg.i { width: 14px; height: 14px; flex: none; }
+.cf-cite { font: 15px/1.7 var(--serif); }
+.cf-item ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.6; }
+.cf-item li strong { color: var(--red); font-weight: 600; }
+.cf .btns { justify-content: flex-end; }
+.cf .btn[disabled] { opacity: .55; cursor: not-allowed; }
+.detail li.bad-li { color: var(--red); }
+.cf.intro h3 { color: var(--ink); font-size: 20px; }
+.intro-list { margin: 0; padding-left: 22px; display: grid; gap: 12px; line-height: 1.6; font-size: 14.5px; overflow: auto; min-height: 0; }
+.intro-list li strong { display: block; font-weight: 600; margin-bottom: 2px; }
+.intro-list li span { color: var(--ink-2); }
+.intro-list li:last-child strong { color: var(--red); }
+.num-custom { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 10px; border-radius: 10px; background: var(--fill-2); }
+.num-custom input.sm { width: 110px; height: 32px; padding: 4px 10px; font-size: 13px; border-radius: 9px; }
+.num-custom input.num-start { width: 64px; }
+.num-preview { font: 14px var(--serif); color: var(--ink-2); }

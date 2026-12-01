@@ -113,7 +113,7 @@ async function callModel(cfg, content) {
   try { return X.normalizeAI(obj); } catch (e) { throw new AIError(e.message); }
 }
 
-/** 一句话 / 一条引注 → 字段 */
+/** 自然语言 / 一条引注 → 字段 */
 function parseText(cfg, text, hint) {
   let msg = '请拆解下面这条文献信息：\n' + text;
   if (hint) msg += '\n\n（规则程序的初步识别，可能有误，仅供参考：' + JSON.stringify({ type: hint.type, fields: hint.data }) + '）';

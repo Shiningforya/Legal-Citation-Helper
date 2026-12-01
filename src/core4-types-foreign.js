@@ -100,8 +100,8 @@ def('en_article', {
   format(d, ctx) {
     const a = enAuthors(d, ctx, 'en');
     const t = enTitle(d.title, ctx);
-    const j = ctx.opts.expandAbbr === false ? clean(d.journal) : expandJournal(d.journal, ctx);
-    if (!j) ctx.err('缺少期刊名称', '第105条');
+    let j = ctx.opts.expandAbbr === false ? clean(d.journal) : expandJournal(d.journal, ctx);
+    if (!j) { ctx.err('缺少期刊名称', '第105条'); j = '[journal]'; }
     const y = yearOf(d.year); if (!y) ctx.warn('缺少年份', '第105条');
     const style = clean(d.style) || ctx.opts.enJournalStyle || '1';
     const vol = clean(d.volume), first = clean(d.first).replace(/^p+\.\s*/, ''), pin = U.normRange(clean(d.pin).replace(/^(?:pp?\.|at)\s*/, ''));
