@@ -5,6 +5,7 @@
   const inv = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args || {});
   const cache = INIT.store || {};
   const secrets = INIT.secrets || {};
+  const pending = new Set(INIT.secretPending || []);   // macOS：旧版保存在钥匙串中、尚未转存的密钥
 
   async function readAsFile(p) {
     const buf = await inv('read_file', { path: p });
@@ -16,14 +17,24 @@
   window.desktop = {
     shell: 'tauri',
     platform: INIT.platform,
-    secretEncrypted: true,
+    secretEncrypted: INIT.platform !== 'darwin',
     storeGet: (k, d) => (Object.prototype.hasOwnProperty.call(cache, k) ? cache[k] : d),
     storeSet: (k, v) => {
       if (v === null || v === undefined) delete cache[k]; else cache[k] = v;
       inv('store_set', { key: k, value: v === undefined ? null : v }).catch(e => console.error(e));
     },
     getSecret: k => secrets[k] || '',
+    secretPending: k => pending.has(k),
+    // 用到密钥前调用：旧版钥匙串中的密钥只在这时读取一次
+    ensureSecret: async k => {
+      if (pending.has(k)) {
+        pending.delete(k);
+        try { const v = await inv('secret_migrate', { key: k }); if (v && !secrets[k]) secrets[k] = v; } catch (e) { console.error(e); }
+      }
+      return secrets[k] || '';
+    },
     setSecret: (k, v) => {
+      pending.delete(k);
       if (v) secrets[k] = v; else delete secrets[k];
       inv('secret_set', { key: k, value: v || '' }).catch(e => console.error(e));
       return true;

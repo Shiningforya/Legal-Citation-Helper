@@ -51,13 +51,58 @@ fn store_set(data: State<AppData>, key: String, value: Value) {
     write_store(&data);
 }
 
-/* ---------------- API 密钥：系统钥匙串 / Windows 凭据管理器 ---------------- */
+/* ---------------- API 密钥 ----------------
+ * Windows：凭据管理器。
+ * macOS：程序数据目录中的 secrets.json（仅本账户可读写）。桌面版没有正式开发者签名，钥匙串只信任保存密钥时的那个版本，
+ * 每次更新后都会反复要求授权；因此改存本机文件。旧版存入钥匙串的密钥在第一次用到时读取一次（按需迁移），之后不再访问钥匙串。 */
+const USE_SECRET_FILE: bool = cfg!(target_os = "macos");
+static SECRET_LOCK: Mutex<()> = Mutex::new(());
+
 fn read_secret(key: &str) -> String {
     keyring::Entry::new(KEYCHAIN_SERVICE, key).and_then(|e| e.get_password()).unwrap_or_default()
 }
 
+fn secrets_path(data: &AppData) -> PathBuf {
+    data.file.with_file_name("secrets.json")
+}
+
+/// secrets.json：{ "secrets": { 键: 值 }, "migrated": [已不再需要读取钥匙串的键] }
+fn read_secret_file(p: &Path) -> (Map<String, Value>, Vec<String>) {
+    let v: Value = fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let secrets = v.get("secrets").and_then(|s| s.as_object()).cloned().unwrap_or_default();
+    let migrated = v.get("migrated").and_then(|m| m.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    (secrets, migrated)
+}
+
+fn write_secret_file(p: &Path, secrets: &Map<String, Value>, migrated: &[String]) -> Result<(), String> {
+    use std::io::Write;
+    let text = serde_json::json!({ "secrets": secrets, "migrated": migrated }).to_string();
+    let tmp = p.with_extension("json.tmp");
+    let _ = fs::remove_file(&tmp);
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?;
+    drop(f);
+    fs::rename(&tmp, p).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
-fn secret_set(key: String, value: String) -> Result<(), String> {
+fn secret_set(data: State<AppData>, key: String, value: String) -> Result<(), String> {
+    if USE_SECRET_FILE {
+        let _g = SECRET_LOCK.lock().unwrap();
+        let p = secrets_path(&data);
+        let (mut secrets, mut migrated) = read_secret_file(&p);
+        if value.is_empty() { secrets.remove(&key); } else { secrets.insert(key.clone(), Value::String(value)); }
+        if !migrated.contains(&key) { migrated.push(key); }   // 用户已重新设置，不再读取钥匙串中的旧值
+        return write_secret_file(&p, &secrets, &migrated);
+    }
     let entry = keyring::Entry::new(KEYCHAIN_SERVICE, &key).map_err(|e| e.to_string())?;
     if value.is_empty() {
         match entry.delete_credential() {
@@ -67,6 +112,27 @@ fn secret_set(key: String, value: String) -> Result<(), String> {
     } else {
         entry.set_password(&value).map_err(|e| e.to_string())
     }
+}
+
+/// 第一次用到某个密钥时调用：macOS 上把旧版存入钥匙串的值转存到 secrets.json，并删除钥匙串中的条目
+#[tauri::command]
+async fn secret_migrate(data: State<'_, AppData>, key: String) -> Result<String, String> {
+    if !USE_SECRET_FILE {
+        return Ok(read_secret(&key));
+    }
+    let _g = SECRET_LOCK.lock().unwrap();
+    let p = secrets_path(&data);
+    let (mut secrets, mut migrated) = read_secret_file(&p);
+    if !migrated.contains(&key) {
+        let old = read_secret(&key);   // 可能弹出一次钥匙串授权
+        if !old.is_empty() && !secrets.contains_key(&key) { secrets.insert(key.clone(), Value::String(old.clone())); }
+        migrated.push(key.clone());
+        write_secret_file(&p, &secrets, &migrated)?;
+        if !old.is_empty() {
+            if let Ok(e) = keyring::Entry::new(KEYCHAIN_SERVICE, &key) { let _ = e.delete_credential(); }
+        }
+    }
+    Ok(secrets.get(&key).and_then(|v| v.as_str()).unwrap_or("").to_string())
 }
 
 /* ---------------- AI 请求：由程序本身发出，不受网页跨域限制 ---------------- */
@@ -544,12 +610,19 @@ fn smoke_progress(msg: String) {
 /* ---------------- 启动 ---------------- */
 fn init_script(app: &AppHandle, data: &AppData) -> String {
     let store = data.store.lock().unwrap().clone();
-    // 自检模式不读取钥匙串，避免弹出授权对话框
+    // 启动时不访问 macOS 钥匙串（避免授权对话框）：密钥从 secrets.json 读取，旧版钥匙串中的密钥用到时再迁移
     let smoke = std::env::var("LCI_SMOKE").is_ok();
-    let secrets: Map<String, Value> = SECRET_KEYS.iter().map(|k| (k.to_string(), Value::String(if smoke { String::new() } else { read_secret(k) }))).collect();
+    let (secrets, pending): (Map<String, Value>, Vec<String>) = if smoke {
+        (Map::new(), Vec::new())
+    } else if USE_SECRET_FILE {
+        let (s, migrated) = read_secret_file(&secrets_path(data));
+        (s, SECRET_KEYS.iter().map(|k| k.to_string()).filter(|k| !migrated.contains(k)).collect())
+    } else {
+        (SECRET_KEYS.iter().map(|k| (k.to_string(), Value::String(read_secret(k)))).collect(), Vec::new())
+    };
     let platform = if cfg!(target_os = "macos") { "darwin" } else if cfg!(target_os = "windows") { "win32" } else { "linux" };
     let init = serde_json::json!({
-        "store": store, "secrets": secrets, "platform": platform,
+        "store": store, "secrets": secrets, "secretPending": pending, "platform": platform,
         "defaultDir": default_lib_dir(app).to_string_lossy(),
         "smoke": std::env::var("LCI_SMOKE").ok(),
     });
@@ -621,7 +694,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
+            store_set, secret_set, secret_migrate, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
             open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
             note_create, note_write, note_read, dav_upload, dav_download, file_stat,
             libdata_read, libdata_write, libdata_conflicts, open_release_page, ocr_image, smoke_progress

@@ -77,7 +77,12 @@ function aiCfg() {
   const p = AI.PROVIDERS[S.aiProvider] || { base: '', model: '' };
   return { provider: S.aiProvider, key: aiKey(), base: S.aiBase || p.base, model: S.aiModel || p.model };
 }
-function aiReady() { const c = aiCfg(); if (!AI.PROVIDERS[c.provider]) return false; return !!(c.model && (c.key || c.provider === 'custom')); }
+function aiReady() { const c = aiCfg(); if (!AI.PROVIDERS[c.provider]) return false; return !!(c.model && (c.key || c.provider === 'custom' || (D && D.secretPending && D.secretPending('aikey')))); }
+// 桌面版（macOS）：旧版保存在钥匙串中的密钥，在第一次调用 AI 时才读取（转存到本机后不再访问钥匙串）
+if (D && D.ensureSecret) for (const fn of ['test', 'parseText', 'parseDoc']) {
+  const orig = AI[fn];
+  if (typeof orig === 'function') AI[fn] = async (cfg, ...rest) => { if (cfg && !cfg.key && D.secretPending('aikey')) cfg = Object.assign({}, cfg, { key: await D.ensureSecret('aikey') }); return orig.call(AI, cfg, ...rest); };
+}
 
 let setTab = 'gen';
 const cellFor = (sd, onChange) => {
@@ -110,6 +115,7 @@ function renderSettings() {
       [el('option', { value: '', selected: !p }, '请选择')].concat(Object.entries(AI.PROVIDERS).map(([k, v]) => el('option', { value: k, selected: k === S.aiProvider }, v.label))))))];
     if (p) {
       const keyIn = el('input', { type: 'password', placeholder: p.keyHint || 'API Key', autocomplete: 'off', spellcheck: 'false', oninput: e => { setAiKey(e.target.value.trim()); updateAIButtons(); } }); keyIn.value = aiKey();
+      if (D && D.secretPending && D.secretPending('aikey')) keyIn.placeholder = '已保存（第一次使用时从钥匙串读取）';
       const show = el('button', { class: 'btn ghost sm', onclick: () => { keyIn.type = keyIn.type === 'password' ? 'text' : 'password'; show.textContent = keyIn.type === 'password' ? '显示' : '隐藏'; } }, '显示');
       const baseIn = el('input', { type: 'text', placeholder: p.base, spellcheck: 'false', oninput: e => { S.aiBase = e.target.value.trim(); saveSet(); } }); baseIn.value = S.aiBase;
       const modelIn = el('input', { type: 'text', list: 'aiModels', placeholder: p.model || '模型名称', spellcheck: 'false', oninput: e => { S.aiModel = e.target.value.trim(); saveSet(); updateAIButtons(); } }); modelIn.value = S.aiModel;
@@ -178,13 +184,13 @@ function libSettings() {
 /* 桌面版：同步设置（WebDAV、库目录中的数据文件） */
 function syncSettings() {
   const field = (k, ph, type) => { const i = el('input', { type: type || 'text', placeholder: ph || '', spellcheck: 'false', autocomplete: 'off', onchange: e => { S[k] = e.target.value.trim(); saveSet(true); updateSyncBtn(); } }); i.value = S[k] || ''; return i; };
-  const passIn = el('input', { type: 'password', placeholder: '应用密码', autocomplete: 'off', oninput: e => D.setSecret('davpass', e.target.value) }); passIn.value = D.getSecret('davpass') || '';
+  const passIn = el('input', { type: 'password', placeholder: D.secretPending && D.secretPending('davpass') ? '已保存（第一次同步时从钥匙串读取）' : '应用密码', autocomplete: 'off', oninput: e => D.setSecret('davpass', e.target.value) }); passIn.value = D.getSecret('davpass') || '';
   const res = el('span', { class: 'test-res muted' });
   const info = el('div', { class: 'muted small', id: 'syncInfo', text: syncInfoText() });
   const sw = (k, l, note, dis) => { const c = cellFor({ k, l, check: true, note }, () => { renderSettings(); updateSyncBtn(); }); if (dis) { c.classList.add('disabled'); c.querySelector('input').disabled = true; } return c; };
   const testBtn = el('button', { class: 'btn tinted sm', onclick: async () => {
     testBtn.disabled = true; res.style.color = ''; res.textContent = '正在连接…';
-    try { await SY.davTest(davCtx(), davCfg()); res.style.color = 'var(--green)'; res.textContent = '连接成功'; }
+    try { if (D.ensureSecret) await D.ensureSecret('davpass'); await SY.davTest(davCtx(), davCfg()); res.style.color = 'var(--green)'; res.textContent = '连接成功'; }
     catch (e) { res.style.color = 'var(--red)'; res.textContent = e.message; }
     testBtn.disabled = false;
   } }, '测试连接');
@@ -243,21 +249,39 @@ function showIntro() {
 const APP_VERSION = '__APP_VERSION__';
 const RELEASES = 'https://github.com/Shiningforya/Legal-Citation-Helper/releases';
 const verCmp = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
+/** 新版本的下载地址：桌面版直接下载本平台的安装包，网页版下载新的 HTML 文件 */
+function downloadUrl(version) {
+  const base = `${RELEASES}/download/v${version}/Legal-Citation-Helper_${version}_`;
+  if (!D) return base + 'web.html';
+  return D.platform === 'darwin' ? base + 'macos_arm64.dmg' : D.platform === 'win32' ? base + 'windows_x64-setup.exe' : `${RELEASES}/tag/v${version}`;
+}
 function updateSettings() {
   const res = el('span', { class: 'test-res muted' });
+  const newRow = el('div', { class: 'cell', hidden: true });
+  const showNew = (version, url) => {
+    newRow.innerHTML = '';
+    newRow.append(el('span', { class: 'lab' }, '新版本'), el('span', { class: 'grow' }, el('strong', { style: 'color:var(--accent)' }, version)),
+      el('button', { class: 'btn ghost sm', onclick: () => openRelease(url || `${RELEASES}/tag/v${version}`) }, '更新说明'),
+      el('button', { class: 'btn filled sm', onclick: () => { openRelease(downloadUrl(version)); toast(D ? '正在用浏览器下载安装包，下载后打开安装即可（文献库与设置会保留）' : '正在下载新版网页文件，用它替换旧文件即可'); } }, D ? '下载并更新' : '下载新版'));
+    newRow.hidden = false;
+  };
+  const known = store.get('updLatest', null);
+  if (known && known.version && verCmp(known.version, APP_VERSION) > 0) showNew(known.version, known.url);
   const btn = el('button', { class: 'btn tinted sm', onclick: async () => {
     btn.disabled = true; res.style.color = ''; res.textContent = '正在检查…';
-    const r = await checkUpdate(true);
+    const r = await checkUpdate(true, true);
     res.style.color = r.error ? 'var(--red)' : r.newer ? 'var(--accent)' : 'var(--green)';
     res.textContent = r.error ? r.error : r.newer ? `有新版本 ${r.version}` : '已是最新版本';
+    if (r.newer) showNew(r.version, r.url); else if (!r.error) newRow.hidden = true;
     btn.disabled = false;
   } }, '立即检查');
   return [
     el('div', { class: 'group-title', text: '检查更新' }),
     el('div', { class: 'group' },
       cellFor({ k: 'updateCheck', l: '自动检查更新', check: true, note: '每天最多一次' }, () => { if (S.updateCheck) checkUpdate(false); }),
-      el('div', { class: 'cell' }, el('span', { class: 'lab' }, '当前版本'), el('span', { class: 'grow' }, APP_VERSION), btn, res)),
-    el('p', { class: 'group-note', text: '检查时只访问 GitHub 上本项目的发布页，不发送任何个人信息。有新版本时在页面顶部提示，由你决定是否下载。' }),
+      el('div', { class: 'cell' }, el('span', { class: 'lab' }, '当前版本'), el('span', { class: 'grow' }, APP_VERSION), btn, res),
+      newRow),
+    el('p', { class: 'group-note', text: '检查时只访问 GitHub 上本项目的发布页，不发送任何个人信息。有新版本时在页面顶部和这里提示，由你决定是否下载。' }),
   ];
 }
 async function getJSONFrom(url, headers) {
@@ -280,16 +304,19 @@ async function latestRelease() {
     return { tag_name: 'v' + c.version, html_url: RELEASES + '/latest', body: '' };
   }
 }
-/** 检查更新；manual 为真时忽略“每天一次”和“忽略此版本” */
-async function checkUpdate(manual) {
+/** 检查更新；manual 为真时忽略“每天一次”和“忽略此版本”；inSettings 为真时结果直接显示在设置中，不弹出顶部提示 */
+async function checkUpdate(manual, inSettings) {
   if (!manual && Date.now() - store.get('updLast', 0) < 20 * 3600000) return {};
   try {
     const j = await latestRelease();
     store.set('updLast', Date.now());
     const version = String(j.tag_name || '').replace(/^v/, '');
     const newer = !!version && verCmp(version, APP_VERSION) > 0;
-    if (newer && (manual || store.get('updSkip', '') !== version)) showUpdate(version, j.html_url || RELEASES + '/latest', j.body || '');
-    return { newer, version };
+    const url = j.html_url || RELEASES + '/latest';
+    store.set('updLatest', newer ? { version, url } : null);
+    if (newer && !inSettings && (manual || store.get('updSkip', '') !== version)) showUpdate(version, url, j.body || '');
+    if (!newer) $('#updBanner').hidden = true;
+    return { newer, version, url };
   } catch (e) {
     return { error: '无法检查更新：' + (e.name === 'AbortError' ? '连接超时' : e.message || '网络不可用') };
   }
@@ -303,7 +330,8 @@ function showUpdate(version, url, notes) {
   const first = String(notes).split(/\n/).map(x => x.replace(/^[-*#\s]+/, '').trim()).filter(Boolean)[0] || '';
   box.append(el('span', { class: 'upd-dot' }),
     el('span', { class: 'grow' }, el('strong', {}, `发现新版本 ${version}`), el('span', { class: 'muted' }, `（当前 ${APP_VERSION}）`), first ? el('span', { class: 'muted small upd-note' }, first) : null),
-    el('button', { class: 'btn filled sm', onclick: () => openRelease(url) }, '查看并下载'),
+    el('button', { class: 'btn ghost sm', onclick: () => openRelease(url) }, '更新说明'),
+    el('button', { class: 'btn filled sm', onclick: () => openRelease(downloadUrl(version)) }, D ? '下载并更新' : '下载新版'),
     el('button', { class: 'btn ghost sm', onclick: () => { store.set('updSkip', version); box.hidden = true; } }, '忽略此版本'),
     el('button', { class: 'icon-btn', title: '关闭', 'aria-label': '关闭', onclick: () => { box.hidden = true; } }, '×'));
   box.hidden = false;
@@ -1113,6 +1141,7 @@ async function runSync(manual) {
   const btn = $('#libSync'); if (btn) spinOn(btn, '同步中');
   const say = m => { const i = $('#syncInfo'); if (i) i.textContent = m; if (btn) btn.title = m; };
   try {
+    if (D.ensureSecret) await D.ensureSecret('davpass');
     const local = { entries: lib, tombs, settings: Object.fromEntries(SYNC_SET_KEYS.map(k => [k, S[k]])), setMt: store.get('setMt', 0) };
     const res = await SY.davSync(davCtx(say), davCfg(), local, store.get('syncState', { last: {} }));
     // 同步期间本机又有修改的，以较新的为准
