@@ -16,7 +16,7 @@ npm run build:mac                      # 生成 dist/法学引注助手-版本-m
 ## 功能与数据位置
 
 - 设置与文献库：`~/Library/Application Support/cn.legal-citation.helper/data.json`（Windows：`%APPDATA%\cn.legal-citation.helper\`）。首次运行会自动迁移旧版（Electron）的设置与文献库。
-- API 密钥：系统钥匙串 / Windows 凭据管理器（服务名“法学引注助手”）。旧版密钥无法迁移，需重新填写一次。
+- API 密钥：系统钥匙串 / Windows 凭据管理器（服务名“法学引注助手”）。
 - AI 请求与联网核查由程序本身发出，不受网页跨域限制。
 - 附件保存在本地库目录（默认 `~/Documents/法学引注助手文献库`）。
 
