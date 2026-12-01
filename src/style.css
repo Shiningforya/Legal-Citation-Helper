@@ -276,8 +276,9 @@ footer { color: var(--muted); font-size: 12px; padding: 0 0 40px; line-height: 1
 @media print { .nav, .tabbar, .btns, footer, .toolbar { display: none !important; } }
 
 /* ---------- 桌面版 ---------- */
-.desktop .nav { -webkit-app-region: drag; user-select: none; }
-.desktop .nav button, .desktop .nav .seg { -webkit-app-region: no-drag; }
+/* 桌面版：整条顶栏都可拖动窗口（按钮除外），顶栏文字不可选中 */
+.desktop .nav { -webkit-user-select: none; user-select: none; cursor: default; }
+.desktop .nav img, .desktop .nav svg { -webkit-user-drag: none; }
 .os-darwin .nav-in { max-width: none; padding-left: 86px; height: 52px; }
 .desktop footer { display: none; }
 
