@@ -29,13 +29,20 @@ const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '
  */
 function layoutBib(groups, cfg) {
   cfg = cfg || {};
-  let n = 0, gi = 0;
+  let n = 0, gi = 0, si = 0, prev = null;
+  const show = cfg.heading !== 'none';
+  // restart：'top' 每个一级分组重新编号；'inner'（或 true）每个最小分组重新编号；否则连续编号
+  const mode = cfg.restart === true ? 'inner' : cfg.restart || '';
   return groups.map(g => {
-    if (cfg.restart) n = 0;
-    let title = '';
-    if (g.group && cfg.heading !== 'none') title = cfg.heading === 'cn' ? (CN_NUM[gi] || gi + 1) + '、' + g.group : g.group;
-    if (g.group) gi++;
-    return { title, items: g.items.map(it => ({ mark: numMark(++n, cfg.num), text: it.text })) };
+    if (mode === 'inner') n = 0;
+    let title = '', sub = '';
+    if (g.group !== prev) {   // 一级标题只在进入新的一级分组时出现
+      if (mode === 'top') n = 0;
+      prev = g.group; si = 0;
+      if (g.group) { if (show) title = cfg.heading === 'cn' ? (CN_NUM[gi] || gi + 1) + '、' + g.group : g.group; gi++; }
+    }
+    if (g.sub) { if (show) sub = cfg.heading === 'cn' ? '（' + (CN_NUM[si] || si + 1) + '）' + g.sub : g.sub; si++; }
+    return { title, sub, items: g.items.map(it => ({ mark: numMark(++n, cfg.num), text: it.text })) };
   });
 }
 const lineOf = it => (it.mark ? it.mark + (/[）］]$/.test(it.mark) ? '' : ' ') : '');   // 全角括号自带间距
@@ -43,12 +50,13 @@ function bibText(secs) {
   const out = [];
   secs.forEach((s, i) => {
     if (s.title) { if (i && out.length) out.push(''); out.push(s.title); }
+    if (s.sub) { if (out.length && out[out.length - 1] !== s.title) out.push(''); out.push(s.sub); }
     s.items.forEach(it => out.push(lineOf(it) + U.toPlain(it.text)));
   });
   return out.join('\n');
 }
 function bibHTML(secs) {
-  return secs.map(s => (s.title ? '<h3>' + U.escHTML(s.title) + '</h3>' : '') + s.items.map(it => '<p>' + U.escHTML(lineOf(it)) + U.toHTML(it.text) + '</p>').join('')).join('');
+  return secs.map(s => (s.title ? '<h3>' + U.escHTML(s.title) + '</h3>' : '') + (s.sub ? '<h4>' + U.escHTML(s.sub) + '</h4>' : '') + s.items.map(it => '<p>' + U.escHTML(lineOf(it)) + U.toHTML(it.text) + '</p>').join('')).join('');
 }
 /** Markdown：斜体用 *…*，编号中的方括号转义，避免被当作链接 */
 const mdEsc = s => String(s).replace(/([\\`*_[\]<>#|])/g, '\\$1');
@@ -66,6 +74,7 @@ function bibMarkdown(secs, title) {
   if (title) out.push('# ' + title, '');
   for (const s of secs) {
     if (s.title) out.push('## ' + mdEsc(s.title), '');
+    if (s.sub) out.push('### ' + mdEsc(s.sub), '');
     s.items.forEach(it => out.push(mdEsc(lineOf(it)) + richToMd(it.text), ''));
   }
   return out.join('\n').replace(/\n+$/, '\n');
@@ -156,6 +165,7 @@ const DOCX_FONTS = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman
 function docx(paras, docTitle) {
   const body = paras.map(p => {
     if (p.kind === 'title') return '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="240"/></w:pPr>' + richRuns(p.text, '<w:rFonts w:eastAsia="黑体"/><w:b/><w:sz w:val="28"/>') + '</w:p>';
+    if (p.kind === 'h2') return '<w:p><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="80"/></w:pPr>' + richRuns(p.text, '<w:b/>') + '</w:p>';
     if (p.kind === 'h') return '<w:p><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr>' + richRuns(p.text, '<w:rFonts w:eastAsia="黑体"/><w:b/>') + '</w:p>';
     const hang = p.mark ? Math.max(420, (p.mark.length + 1) * 105) : 420;
     return '<w:p><w:pPr><w:spacing w:after="80"/><w:ind w:left="' + hang + '" w:hanging="' + hang + '"/>' + (p.mark ? '<w:tabs><w:tab w:val="left" w:pos="' + hang + '"/></w:tabs>' : '') + '</w:pPr>' +
@@ -175,7 +185,7 @@ function docx(paras, docTitle) {
 /** 参考文献 → docx 段落 */
 function bibParas(secs, title) {
   const ps = title ? [{ kind: 'title', text: title }] : [];
-  for (const s of secs) { if (s.title) ps.push({ kind: 'h', text: s.title }); s.items.forEach(it => ps.push({ kind: 'p', text: it.text, mark: it.mark })); }
+  for (const s of secs) { if (s.title) ps.push({ kind: 'h', text: s.title }); if (s.sub) ps.push({ kind: 'h2', text: s.sub }); s.items.forEach(it => ps.push({ kind: 'p', text: it.text, mark: it.mark })); }
   return ps;
 }
 

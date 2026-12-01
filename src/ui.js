@@ -48,9 +48,9 @@ const FMT_SETTINGS = [
   { k: 'ibid', l: '紧邻相同文献写“同上注 / Ibid.”', check: true },
 ];
 const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle: 'title', ibid: true, cnKeep: '2', enKeep: '1', aiProvider: '', aiBase: '', aiModel: '', aiRemember: false,
-  theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: false, bibHead: 'plain',
+  theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: '0', bibHead: 'plain',
   onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记',
-  libInFolder: false, davOn: false, davServer: '', davUser: '', davFolder: '法学引注助手', davEntries: true, davNotes: true, davFiles: false, davSettings: false, davAuto: 'off' });
+  updateCheck: false, libInFolder: false, davOn: false, davServer: '', davUser: '', davFolder: '法学引注助手', davEntries: true, davNotes: true, davFiles: false, davSettings: false, davAuto: 'off' });
 // 可同步的设置（不含本机路径、AI 与同步本身的设置）
 const SYNC_SET_KEYS = ['noteStyle', 'stripPRC', 'cnTruncate', 'cnKeep', 'enTruncate', 'enKeep', 'enJournalStyle', 'titleCase', 'expandAbbr', 'shortStyle', 'ibid',
   'theme', 'btMode', 'btRecite', 'btKeepNum', 'btStart', 'onlineCheck', 'bibGroup', 'bibSort', 'bibNum', 'bibRestart', 'bibHead', 'nameTpl', 'importMode', 'renameOnImport', 'autoRename', 'noteOpen', 'noteDir'];
@@ -68,6 +68,7 @@ const GEN_SETTINGS = [
     { k: 'btAI', l: '规则无法识别的脚注交给 AI', check: true }] },
 ];
 let S = Object.assign({}, DEF_SET, store.get('settings', {}));
+if (typeof S.bibRestart === 'boolean') S.bibRestart = S.bibRestart ? 'top' : '0';   // 3.2.3 以前为是 / 否
 const opts = () => Object.assign({}, S, { cnKeep: +S.cnKeep, enKeep: +S.enKeep });
 const saveSet = quiet => { store.set('settings', S); if (quiet !== true) store.set('setMt', Date.now()); };
 function aiKey() { if (D) return D.getSecret('aikey'); return S.aiRemember ? store.get('aikey', '') : sess.get('aikey'); }
@@ -96,6 +97,7 @@ function renderSettings() {
   const body = $('#setBody'); body.innerHTML = '';
   if (setTab === 'gen') {
     for (const g of GEN_SETTINGS) body.append(el('div', { class: 'group-title', text: g.group }), el('div', { class: 'group' }, g.items.map(sd => cellFor(sd, onSettingChange))));
+    body.append(...updateSettings());
     if (D) body.append(...libSettings());
   } else if (setTab === 'fmt') {
     body.append(el('div', { class: 'group-title', text: '格式' }), el('div', { class: 'group' }, FMT_SETTINGS.map(sd => cellFor(sd, onSettingChange))),
@@ -212,6 +214,75 @@ function syncSettings() {
     ] : []),
   ];
   return out.filter(Boolean);
+}
+/* ---------- 检查更新（默认关闭） ---------- */
+const APP_VERSION = '__APP_VERSION__';
+const RELEASES = 'https://github.com/Shiningforya/Legal-Citation-Helper/releases';
+const verCmp = (a, b) => { const x = String(a).replace(/^v/, '').split('.').map(Number), y = String(b).replace(/^v/, '').split('.').map(Number); for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };
+function updateSettings() {
+  const res = el('span', { class: 'test-res muted' });
+  const btn = el('button', { class: 'btn tinted sm', onclick: async () => {
+    btn.disabled = true; res.style.color = ''; res.textContent = '正在检查…';
+    const r = await checkUpdate(true);
+    res.style.color = r.error ? 'var(--red)' : r.newer ? 'var(--accent)' : 'var(--green)';
+    res.textContent = r.error ? r.error : r.newer ? `有新版本 ${r.version}` : '已是最新版本';
+    btn.disabled = false;
+  } }, '立即检查');
+  return [
+    el('div', { class: 'group-title', text: '检查更新' }),
+    el('div', { class: 'group' },
+      cellFor({ k: 'updateCheck', l: '自动检查更新', check: true, note: '每天最多一次' }, () => { if (S.updateCheck) checkUpdate(false); }),
+      el('div', { class: 'cell' }, el('span', { class: 'lab' }, '当前版本'), el('span', { class: 'grow' }, APP_VERSION), btn, res)),
+    el('p', { class: 'group-note', text: '检查时只访问 GitHub 上本项目的发布页，不发送任何个人信息。有新版本时在页面顶部提示，由你决定是否下载。' }),
+  ];
+}
+async function getJSONFrom(url, headers) {
+  if (D) {
+    const r = await D.request({ url, method: 'GET', headers: Object.assign({ 'User-Agent': 'legal-citation-helper' }, headers || {}) });
+    if (r.error) throw new Error(r.error);
+    if (r.status !== 200) throw new Error('GitHub 返回 ' + r.status);
+    return JSON.parse(r.text);
+  }
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 12000);
+  try { const r = await fetch(url, { headers: headers || {}, signal: ctl.signal }); if (!r.ok) throw new Error('GitHub 返回 ' + r.status); return await r.json(); }
+  finally { clearTimeout(tm); }
+}
+/** 最新发布：先查 GitHub 接口；接口限流（同一网络每小时 60 次）或不可用时，改读项目配置中的版本号 */
+async function latestRelease() {
+  try { return await getJSONFrom('https://api.github.com/repos/Shiningforya/Legal-Citation-Helper/releases/latest', { Accept: 'application/vnd.github+json' }); }
+  catch (e) {
+    const c = await getJSONFrom('https://raw.githubusercontent.com/Shiningforya/Legal-Citation-Helper/main/desktop-tauri/src-tauri/tauri.conf.json');
+    if (!c || !c.version) throw e;
+    return { tag_name: 'v' + c.version, html_url: RELEASES + '/latest', body: '' };
+  }
+}
+/** 检查更新；manual 为真时忽略“每天一次”和“忽略此版本” */
+async function checkUpdate(manual) {
+  if (!manual && Date.now() - store.get('updLast', 0) < 20 * 3600000) return {};
+  try {
+    const j = await latestRelease();
+    store.set('updLast', Date.now());
+    const version = String(j.tag_name || '').replace(/^v/, '');
+    const newer = !!version && verCmp(version, APP_VERSION) > 0;
+    if (newer && (manual || store.get('updSkip', '') !== version)) showUpdate(version, j.html_url || RELEASES + '/latest', j.body || '');
+    return { newer, version };
+  } catch (e) {
+    return { error: '无法检查更新：' + (e.name === 'AbortError' ? '连接超时' : e.message || '网络不可用') };
+  }
+}
+function openRelease(url) {
+  if (D && D.openReleasePage) D.openReleasePage(url).then(err => { if (err) toast('无法打开浏览器：' + err); });
+  else window.open(url, '_blank', 'noopener');
+}
+function showUpdate(version, url, notes) {
+  const box = $('#updBanner'); box.innerHTML = '';
+  const first = String(notes).split(/\n/).map(x => x.replace(/^[-*#\s]+/, '').trim()).filter(Boolean)[0] || '';
+  box.append(el('span', { class: 'upd-dot' }),
+    el('span', { class: 'grow' }, el('strong', {}, `发现新版本 ${version}`), el('span', { class: 'muted' }, `（当前 ${APP_VERSION}）`), first ? el('span', { class: 'muted small upd-note' }, first) : null),
+    el('button', { class: 'btn filled sm', onclick: () => openRelease(url) }, '查看并下载'),
+    el('button', { class: 'btn ghost sm', onclick: () => { store.set('updSkip', version); box.hidden = true; } }, '忽略此版本'),
+    el('button', { class: 'icon-btn', title: '关闭', 'aria-label': '关闭', onclick: () => { box.hidden = true; } }, '×'));
+  box.hidden = false;
 }
 function openSettings(tab) { setTab = tab || setTab; renderSettings(); $('#sheetBg').classList.add('on'); }
 function closeSettings() { $('#sheetBg').classList.remove('on'); updateAIButtons(); }
@@ -1319,20 +1390,28 @@ function filesPanel(e, exists) {
 }
 /* ---------- 参考文献（第22条）：跟随选择；未选择时跟随当前筛选 ---------- */
 const bibSrc = () => (sel.size ? selected() : lib.filter(e => T.TYPES[e.type] && libMatches(e)));
+/** 分组标题样式：示例随分组方式变化 */
+function headOpts() {
+  const ex = { lang: ['中文文献'], cat: ['著作'], catlang: ['著作', '中文文献'], langcat: ['中文文献', '著作'] }[S.bibGroup] || ['中文文献'];
+  const plain = ex.join(' › '), cn = '一、' + ex[0] + (ex[1] ? ' › （一）' + ex[1] : '');
+  return [['plain', plain], ['cn', cn], ['none', '不显示']];
+}
 function renderBibOpts() {
   const box = $('#bibOpts'); box.innerHTML = '';
   const pick = (k, label, choices, hide) => {
     if (hide) return null;
-    const cur = k === 'bibRestart' ? (S.bibRestart ? '1' : '0') : String(S[k]);
-    return el('label', { class: 'opt' }, el('span', {}, label), el('select', { class: 'sm', onchange: ev => { S[k] = k === 'bibRestart' ? ev.target.value === '1' : ev.target.value; saveSet(); renderBib(); } },
+    const cur = String(S[k]);
+    return el('label', { class: 'opt' }, el('span', {}, label), el('select', { class: 'sm', onchange: ev => { S[k] = ev.target.value; saveSet(); renderBib(); } },
       choices.map(([v, t]) => el('option', { value: v, selected: cur === v }, t))));
   };
   box.append(...[
-    pick('bibGroup', '分组', [['lang', '按语种'], ['cat', '按文献类别'], ['none', '不分组']]),
+    pick('bibGroup', '分组', [['lang', '按语种'], ['cat', '按文献类别'], ['catlang', '按类别，再按语种'], ['langcat', '按语种，再按类别'], ['none', '不分组']]),
     pick('bibSort', '排序', [['name', '作者拼音 / 字母'], ['year', '发表时间']]),
     pick('bibNum', '编号', E.NUM_STYLES),
-    pick('bibRestart', '编号方式', [['0', '连续编号'], ['1', '每组重新编号']], S.bibNum === 'none' || S.bibGroup === 'none'),
-    pick('bibHead', '分组标题', [['plain', '中文文献'], ['cn', '一、中文文献'], ['none', '不显示']], S.bibGroup === 'none')].filter(Boolean));
+    pick('bibRestart', '编号方式', S.bibGroup === 'catlang' || S.bibGroup === 'langcat'
+      ? [['0', '连续编号'], ['top', '每个一级分组重新编号'], ['inner', '每个最小分组重新编号']]
+      : [['0', '连续编号'], ['top', '每组重新编号']], S.bibNum === 'none' || S.bibGroup === 'none'),
+    pick('bibHead', '分组标题', headOpts(), S.bibGroup === 'none')].filter(Boolean));
 }
 function renderBib() {
   const src = bibSrc();
@@ -1341,9 +1420,12 @@ function renderBib() {
   const box = $('#bibOut'); box.innerHTML = '';
   if (!src.length) { box.append(el('div', { class: 'muted small', text: lib.length ? '没有符合条件的文献。' : '文献库为空。' })); bibCache = null; return; }
   const g = X.bibliography(src, Object.assign(opts(), { bibGroup: S.bibGroup, bibSort: S.bibSort }));
-  const secs = E.layoutBib(g, { num: S.bibNum, restart: !!S.bibRestart, heading: S.bibHead });
+  const two = S.bibGroup === 'catlang' || S.bibGroup === 'langcat';
+  const restart = S.bibRestart === 'inner' && two ? 'inner' : S.bibRestart && S.bibRestart !== '0' ? 'top' : '';
+  const secs = E.layoutBib(g, { num: S.bibNum, restart, heading: S.bibHead });
   for (const sec of secs) {
     if (sec.title) box.append(el('h4', { text: sec.title }));
+    if (sec.sub) box.append(el('h5', { text: sec.sub }));
     sec.items.forEach(it => box.append(el('p', { class: it.mark ? 'num' : '' }, it.mark ? el('span', { class: 'mk', text: it.mark }) : null, el('span', { html: U.toHTML(it.text) }))));
   }
   bibCache = { secs, entries: src };
@@ -1439,5 +1521,6 @@ if (D) {
     setupAutoSync();
   })();
 }
+if (S.updateCheck) setTimeout(() => checkUpdate(false), 3000);
 const lastPage = store.get('page', 'gen'); if (lastPage !== 'gen' && $('#pg-' + lastPage)) showPage(lastPage);
 })();

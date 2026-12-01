@@ -12,6 +12,10 @@ inner = re.search(r'<svg x=[^>]*>(.*)</svg></svg>$', logo, re.S).group(1)
 html = read('template.html').replace('/*__CSS__*/', read('style.css')).replace('/*__JS__*/', js)
 html = html.replace('<!--__LOGO_L__-->', '<svg viewBox="0 10 210 210" aria-hidden="true">' + inner + '</svg>')
 html = html.replace('__FAVICON__', 'data:image/svg+xml,' + urllib.parse.quote(logo))
+# 版本号取自桌面版配置，供“检查更新”比较
+import json
+version = json.load(io.open(os.path.join(here, '..', 'desktop-tauri', 'src-tauri', 'tauri.conf.json'), encoding='utf-8'))['version']
+html = html.replace('__APP_VERSION__', version)
 out = os.path.join(here, '..', '法学引注助手.html')
 io.open(out, 'w', encoding='utf-8').write(html)
 print('written', os.path.normpath(out), len(html.encode('utf-8')) // 1024, 'KB')

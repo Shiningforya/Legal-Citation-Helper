@@ -900,17 +900,28 @@ function bibliography(entries, opts) {
   });
   const uniq = []; const seenT = new Set();
   for (const r of rows) { const k = U.toPlain(r.text); if (!seenT.has(k)) { seenT.add(k); uniq.push(r); } }
-  const groups = new Map();
-  const gName = r => by === 'cat' ? CAT_LABEL[r.cat] : by === 'none' ? '' : (r.lang === 'zh' ? '中文文献' : r.lang === 'en' ? '英文文献' : r.lang === 'ja' ? '日文文献' : '其他外文文献');
-  const gOrder = by === 'cat' ? CAT_ORDER.map(c => CAT_LABEL[c]) : ['中文文献', '英文文献', '日文文献', '其他外文文献', ''];
-  for (const r of uniq) { const g = gName(r); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+  // 分组：按语种、按类别，或两者交叉（一级 / 二级）
+  const LANGS = ['中文文献', '英文文献', '日文文献', '其他外文文献'];
+  const langOf = r => (r.lang === 'zh' ? LANGS[0] : r.lang === 'en' ? LANGS[1] : r.lang === 'ja' ? LANGS[2] : LANGS[3]);
+  const catOf = r => CAT_LABEL[r.cat] || CAT_LABEL.other;
+  const CATS = CAT_ORDER.map(c => CAT_LABEL[c]);
+  const levels = { lang: [[langOf, LANGS]], cat: [[catOf, CATS]], catlang: [[catOf, CATS], [langOf, LANGS]], langcat: [[langOf, LANGS], [catOf, CATS]], none: [] }[by] || [[langOf, LANGS]];
+  // 同一组内有多个语种时：中文在前，其次英文、日文、其他外文
+  const LR = { zh: 0, en: 1, ja: 2 }, lr = r => (r.lang in LR ? LR[r.lang] : 3);
+  const sortList = list => {
+    if (opts.bibSort === 'year') list.sort((a, b) => lr(a) - lr(b) || (a.year || '9999').localeCompare(b.year || '9999') || collator.compare(a.key, b.key));
+    else list.sort((a, b) => lr(a) - lr(b) || (a.lang === 'zh' && b.lang === 'zh' ? collator.compare(a.key, b.key) : a.key.localeCompare(b.key)));
+    return list;
+  };
+  if (!levels.length) return uniq.length ? [{ group: '', sub: '', items: sortList(uniq) }] : [];
+  const [f1, o1] = levels[0], second = levels[1];
   const out = [];
-  for (const g of gOrder) {
-    if (!groups.has(g)) continue;
-    const list = groups.get(g);
-    if (opts.bibSort === 'year') list.sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999') || collator.compare(a.key, b.key));
-    else list.sort((a, b) => (a.lang === 'zh' && b.lang === 'zh' ? collator.compare(a.key, b.key) : a.key.localeCompare(b.key)));
-    out.push({ group: g, items: list });
+  for (const g of o1) {
+    const inG = uniq.filter(r => f1(r) === g);
+    if (!inG.length) continue;
+    if (!second) { out.push({ group: g, sub: '', items: sortList(inG) }); continue; }
+    const [f2, o2] = second;
+    for (const sg of o2) { const inS = inG.filter(r => f2(r) === sg); if (inS.length) out.push({ group: g, sub: sg, items: sortList(inS) }); }
   }
   return out;
 }

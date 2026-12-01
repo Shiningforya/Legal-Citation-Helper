@@ -33,6 +33,7 @@
     readAsFile,
     pickFilesAsFiles: async () => Promise.all((await inv('pick_files')).map(readAsFile)),
     confirm: message => inv('confirm_dialog', { message }),
+    openReleasePage: url => inv('open_release_page', { url }),
     saveFile: (name, content) => (content instanceof Uint8Array
       ? window.__TAURI_INTERNALS__.invoke('save_bytes', content, { headers: { 'x-name': encodeURIComponent(name) } })
       : inv('save_file', { name, content })),

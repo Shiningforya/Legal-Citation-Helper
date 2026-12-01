@@ -380,3 +380,12 @@ span.tag { cursor: default; }
 .cell.disabled { opacity: .45; }
 .btn.note-missing { color: var(--muted); text-decoration: line-through; }
 .btn.icon-x { padding: 4px 8px; margin-left: -6px; font-size: 15px; line-height: 1; }
+.bib h5 { font: 600 12.5px/1.4 var(--sans); color: var(--muted); margin: 8px 0 4px 1em; }
+
+/* ---------- 3.2.3：更新提示 ---------- */
+.upd-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; padding: 10px 14px; border-radius: 14px; background: var(--accent-soft); font-size: 14px; }
+.upd-banner[hidden] { display: none; }
+.upd-banner .grow { flex: 1; min-width: 200px; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.upd-banner .upd-note { flex-basis: 100%; }
+.upd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.upd-banner .icon-btn { width: 28px; height: 28px; font-size: 18px; }

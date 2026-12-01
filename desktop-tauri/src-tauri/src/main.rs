@@ -384,6 +384,13 @@ fn note_read(app: AppHandle, a: FileArgs) -> Result<String, String> {
     fs::read_to_string(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "笔记文件不存在".into() } else { e.to_string() })
 }
 
+/// 在浏览器中打开本项目的 GitHub 页面（检查更新用；只允许这个地址）
+#[tauri::command]
+fn open_release_page(url: String) -> String {
+    if !url.starts_with("https://github.com/Shiningforya/Legal-Citation-Helper/") { return "地址不受支持".into(); }
+    tauri_plugin_opener::open_url(url, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default()
+}
+
 #[tauri::command]
 fn file_exists(app: AppHandle, a: FileArgs) -> HashMap<String, bool> {
     let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
@@ -598,7 +605,7 @@ fn main() {
             store_set, secret_set, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
             open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
             note_create, note_write, note_read, dav_upload, dav_download, file_stat,
-            libdata_read, libdata_write, libdata_conflicts
+            libdata_read, libdata_write, libdata_conflicts, open_release_page
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");
