@@ -28,8 +28,8 @@
   <div class="wrap nav-in" data-tauri-drag-region>
     <div class="brand"><div class="app-icon" aria-hidden="true"><!--__LOGO_L__--></div><span>法学引注助手</span></div>
     <div class="seg" role="tablist" id="mainSeg">
-      <button role="tab" data-page="gen" aria-selected="true">生成</button>
-      <button role="tab" data-page="batch">批量</button>
+      <button role="tab" data-page="gen" aria-selected="true">单个引注</button>
+      <button role="tab" data-page="batch">批量引注</button>
       <button role="tab" data-page="lib">文献库<span class="count" data-libcount></span></button>
       <button role="tab" data-page="rules">规则</button>
     </div>
@@ -43,7 +43,7 @@
 <main class="wrap">
   <!-- 生成 -->
   <section class="page on" id="pg-gen">
-    <div class="hero"><h1>生成引注</h1><p>粘贴引注，或用自然语言描述文献。</p></div>
+    <div class="hero"><h1>单个引注</h1><p>粘贴引注，或用自然语言描述文献。</p></div>
     <div class="card input-card">
       <textarea id="qIn" rows="3" placeholder="例如：王名扬 美国行政法 中国法制出版社 1995 第18页&#10;或粘贴知网 GB/T、Bluebook、APA 等格式的引注，或输入 DOI / ISBN"></textarea>
       <div class="input-bar">
@@ -81,14 +81,17 @@
 
   <!-- 批量 -->
   <section class="page" id="pg-batch">
-    <div class="hero"><h1>批量处理</h1><p>导入文献文件，或整段粘贴脚注。</p></div>
-    <div class="seg subseg" id="batchSeg">
-      <button data-mode="files" aria-selected="true">导入文献文件</button>
-      <button data-mode="paste">粘贴脚注</button>
-      <button data-mode="doc">检查书稿</button>
+    <div class="hero"><h1>批量引注</h1><p>整段粘贴脚注，或检查 Word 书稿中的全部脚注。</p></div>
+    <div class="batch-bar">
+      <div class="seg" id="batchSeg">
+        <button data-mode="paste" aria-selected="true">粘贴脚注</button>
+        <button data-mode="doc">检查书稿</button>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn ghost sm" id="btFiles" data-mode="files" title="从 PDF、Word、网页或题录文件中识别文献信息"><svg class="i"><use href="#i-upload"/></svg>导入文献文件</button>
     </div>
 
-    <div class="card" id="bt-files">
+    <div class="card" id="bt-files" hidden>
       <div class="dropzone" id="drop" data-drop data-drop-fallback tabindex="0" role="button" aria-label="选择文献文件">
         <svg class="i"><use href="#i-upload"/></svg>
         <strong>拖入文献文件，或点击选择</strong>
@@ -108,7 +111,7 @@
       <div class="doc-info" id="docInfo" hidden></div>
     </div>
 
-    <div class="card" id="bt-paste" hidden>
+    <div class="card" id="bt-paste" data-drop-fallback>
       <div class="card-body" style="padding-top:18px">
         <textarea id="btIn" rows="9" placeholder="每行一条脚注，例如：&#10;[1] 王名扬著：《美国行政法》，北京：中国法制出版社，1995年版，第18页&#10;[2] 季卫东.法律程序的意义[J].中国社会科学,1993,(01):83-103.&#10;[3] 同上，第95页。"></textarea>
       </div>
@@ -151,6 +154,11 @@
           <input type="checkbox" class="chk" id="libAll" aria-label="全选">
           <div class="search sm"><svg class="i"><use href="#i-search"/></svg><input id="libSearch" placeholder="搜索标题、作者、标签、备注…" aria-label="搜索文献库"></div>
           <select id="libTag" class="sm" aria-label="按标签筛选"></select>
+          <select id="libGroup" class="sm" aria-label="分类显示">
+            <option value="">不分类</option>
+            <option value="cat">按文献类别</option>
+            <option value="lang">按语种</option>
+          </select>
           <button class="btn ghost sm" id="libDup" title="查找标题相同或高度相似的条目">查找重复</button>
         </div>
         <div class="selbar" id="libSelBar" hidden>
@@ -164,6 +172,7 @@
           <button class="btn ghost sm" id="selNone">取消选择</button>
         </div>
         <div class="rows" id="libList"></div>
+        <div class="pager" id="libPager" hidden></div>
       </div>
       <div class="card">
         <div class="card-head"><span class="title">参考文献</span><span class="muted small" id="bibScope"></span><span class="spacer"></span><span class="badge">第22条</span></div>
@@ -198,8 +207,8 @@
 <footer class="wrap">依据《法学引注手册》（第二版）。自动识别结果请人工核对。</footer>
 
 <nav class="tabbar" id="tabbar">
-  <button data-page="gen" aria-selected="true"><svg class="i"><use href="#i-quote"/></svg>生成</button>
-  <button data-page="batch"><svg class="i"><use href="#i-stack"/></svg>批量</button>
+  <button data-page="gen" aria-selected="true"><svg class="i"><use href="#i-quote"/></svg>单个引注</button>
+  <button data-page="batch"><svg class="i"><use href="#i-stack"/></svg>批量引注</button>
   <button data-page="lib"><svg class="i"><use href="#i-books"/></svg>文献库</button>
   <button data-page="rules"><svg class="i"><use href="#i-book"/></svg>规则</button>
 </nav>

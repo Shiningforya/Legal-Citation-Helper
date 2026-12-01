@@ -56,7 +56,7 @@ const SYNC_SET_KEYS = ['noteStyle', 'stripPRC', 'cnTruncate', 'cnKeep', 'enTrunc
   'theme', 'btMode', 'btRecite', 'btKeepNum', 'btStart', 'onlineCheck', 'bibGroup', 'bibSort', 'bibNum', 'bibRestart', 'bibHead', 'bibNumFmt', 'bibNumDigits', 'bibNumStart', 'nameTpl', 'importMode', 'renameOnImport', 'autoRename', 'noteOpen', 'noteDir'];
 const GEN_SETTINGS = [
   { group: '外观', items: [{ k: 'theme', l: '外观', opts: [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']] }] },
-  { group: '批量处理', items: [
+  { group: '批量引注', items: [
     { k: 'btMode', l: '粘贴脚注的处理方式', opts: [['smart', '智能转换（识别后重排）'], ['fix', '仅校对（保留原结构）']] },
     { k: 'btRecite', l: '再次引用自动略写', check: true, note: '投稿时不建议使用' },
     { k: 'btKeepNum', l: '沿用脚注原编号', check: true },
@@ -99,7 +99,7 @@ function renderSettings() {
     for (const g of GEN_SETTINGS) body.append(el('div', { class: 'group-title', text: g.group }), el('div', { class: 'group' }, g.items.map(sd => cellFor(sd, onSettingChange))));
     body.append(...updateSettings());
     body.append(el('div', { class: 'group-title', text: '帮助' }), el('div', { class: 'group' },
-      el('div', { class: 'cell' }, el('span', { class: 'grow' }, '使用说明'), el('button', { class: 'btn tinted sm', onclick: () => { closeSettings(); showIntro(); } }, '查看'))));
+      el('div', { class: 'cell' }, el('span', { class: 'grow' }, '注意事项'), el('button', { class: 'btn tinted sm', onclick: () => { closeSettings(); showIntro(); } }, '查看'))));
     if (D) body.append(...libSettings());
   } else if (setTab === 'fmt') {
     body.append(el('div', { class: 'group-title', text: '格式' }), el('div', { class: 'group' }, FMT_SETTINGS.map(sd => cellFor(sd, onSettingChange))),
@@ -217,7 +217,7 @@ function syncSettings() {
   ];
   return out.filter(Boolean);
 }
-/* ---------- 使用说明：首次打开时显示，之后可在设置中查看 ---------- */
+/* ---------- 注意事项：首次打开时显示，之后可在设置中查看 ---------- */
 function showIntro() {
   if ($('.intro-bg')) return;
   const bg = el('div', { class: 'cf-bg intro-bg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'introTitle' });
@@ -225,7 +225,7 @@ function showIntro() {
   const onKey = e => { if (e.key === 'Escape') close(); };
   const item = (n, title, ...body) => el('li', {}, el('strong', {}, title), el('span', {}, ...body));
   bg.append(el('div', { class: 'cf intro' },
-    el('h3', { id: 'introTitle' }, '使用说明'),
+    el('h3', { id: 'introTitle' }, '注意事项'),
     el('ol', { class: 'intro-list' },
       item(1, 'PDF 识别的可靠程度', '识别结果会标出置信度，无法从文件中印证的字段标为“待确认”。扫描版 PDF 中没有文字信息，只能从文件名或 AI 推测，请勿过度依赖自动识别的结果。'),
       item(2, '联网核查（默认开启）', '信息不全或无法印证时，查询 Crossref、OpenAlex 的公开书目数据补全或印证，只发送标题、第一作者或 DOI；中文期刊收录有限。'),
@@ -510,8 +510,8 @@ function runQuick() {
   if (X.SHORT_CITE && X.SHORT_CITE.test(X.stripNumber(raw).body)) {   // 同上、同前注等只能结合前面的脚注处理
     $('#qStatus').innerHTML = '';
     $('#qStatus').append(el('div', { class: 'status-line' }, el('span', { class: 'badge orange' }, '再次引用'),
-      el('span', { class: 'small' }, '“同上”“同前注”等略写要结合前面的脚注才能处理，请把整段脚注粘贴到“批量处理”。'),
-      el('button', { class: 'btn ghost sm', onclick: () => { $('#btIn').value = raw; setBatchMode('paste'); showPage('batch'); } }, '去批量处理')));
+      el('span', { class: 'small' }, '“同上”“同前注”等略写要结合前面的脚注才能处理，请把整段脚注粘贴到“批量引注”。'),
+      el('button', { class: 'btn ghost sm', onclick: () => { $('#btIn').value = raw; setBatchMode('paste'); showPage('batch'); } }, '去批量引注')));
     return;
   }
   const multi = X.parseStructured(raw);
@@ -546,15 +546,16 @@ $('#qIn').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.k
 $('#qIn').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(260, e.target.scrollHeight) + 'px'; });
 
 /* =================== 批量页 =================== */
-let batchMode = store.get('batchMode', 'files');
+let batchMode = store.get('batchMode', 'paste') === 'doc' ? 'doc' : 'paste';   // 导入文献文件不作为默认页面
 let pasteItems = [];   // 粘贴脚注的结果
 let fileItems = [];    // 导入文件的结果
 let docMs = null, docItems = [];   // 书稿：读取结果与检查结果
 const docUse = new Set();          // 书稿中确认采用修改的注号
 function setBatchMode(m) {
-  if (!['files', 'paste', 'doc'].includes(m)) m = 'files';
-  batchMode = m; store.set('batchMode', m);
+  if (!['files', 'paste', 'doc'].includes(m)) m = 'paste';
+  batchMode = m; if (m !== 'files') store.set('batchMode', m);
   $$('#batchSeg button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+  $('#btFiles').setAttribute('aria-pressed', String(m === 'files'));
   $('#bt-files').hidden = m !== 'files'; $('#bt-paste').hidden = m !== 'paste'; $('#bt-doc').hidden = m !== 'doc';
   renderResults();
 }
@@ -565,6 +566,9 @@ let onlyIssues = false;
 const forceUse = new Set();   // 采用联网结果后应勾选的注号
 const noteItems = () => (batchMode === 'doc' ? docItems : pasteItems);
 $$('#batchSeg button').forEach(b => b.onclick = () => setBatchMode(b.dataset.mode));
+$('#btFiles').onclick = () => setBatchMode(batchMode === 'files' ? 'paste' : 'files');
+// 粘贴脚注时拖入文件：转到导入文献文件
+$('#bt-paste').addEventListener('desktop-drop', async ev => { setBatchMode('files'); addFiles(await Promise.all((ev.detail.paths || []).map(p => D.readAsFile(p)))); });
 
 const BT_SAMPLE = `[1] 参见[德]鲁道夫·冯·耶林著：《为权利而斗争》，刘权译，北京：法律出版社，2019年版，第3页。
 [2] 同上，第5页。
@@ -668,6 +672,7 @@ if (!D) {
     const z = zone(), fs = [...e.dataTransfer.files];
     if (z && z.id === 'docDrop') loadManuscript(fs.find(f => /\.docx$/i.test(f.name)) || fs[0]);
     else if (z && z.id === 'drop') addFiles(fs);
+    else if (z && z.id === 'bt-paste') { setBatchMode('files'); addFiles(fs); }
   });
 }
 docDrop.addEventListener('drop', e => loadManuscript([...e.dataTransfer.files].find(f => /\.docx$/i.test(f.name)) || e.dataTransfer.files[0]));
@@ -937,7 +942,7 @@ $('#resBib').onclick = () => {
     if (e) { addTag(e, tag); ids.add(e.id); }
   }));
   if (!ids.size) return toast('没有识别出可列入参考文献的文献');
-  saveLib(); sel.clear(); ids.forEach(id => sel.add(id)); libTag = tag; libQuery = ''; $('#libSearch').value = '';
+  saveLib(); sel.clear(); ids.forEach(id => sel.add(id)); libTag = tag; libQuery = ''; libPage = 0; $('#libSearch').value = '';
   showPage('lib');
   toast(`${ids.size} 条文献已加上标签“${tag}”` + (added ? `（新存入 ${added} 条）` : ''));
 };
@@ -975,6 +980,8 @@ const sel = new Set();          // 选中的条目
 const openFiles = new Set();    // 展开附件的条目
 const openMeta = new Set();     // 展开标签与备注的条目
 const NO_TAG = '\u0000none';
+let libPage = 0, libPageSize = store.get('libPageSize', 50);
+let libGroup = ['cat', 'lang'].includes(store.get('libGroup', '')) ? store.get('libGroup', '') : '', libFold = new Set(store.get('libFold', []));
 let libQuery = '', libTag = '', dupMode = false, editingLibId = null, existsCache = {}, existsKey = '';
 const tagsOf = e => (Array.isArray(e.tags) ? e.tags : []);
 function addTag(e, t) { t = String(t || '').trim(); if (!t) return; if (!Array.isArray(e.tags)) e.tags = []; if (!e.tags.includes(t)) e.tags.push(t); }
@@ -1188,15 +1195,16 @@ function renderTagFilter() {
   const tags = allTags(), box = $('#libTag');
   if (libTag && libTag !== NO_TAG && !tags.some(([t]) => t === libTag)) libTag = '';
   box.innerHTML = '';
-  box.append(el('option', { value: '' }, '全部标签'), ...tags.map(([t, n]) => el('option', { value: t }, `${t}（${n}）`)), el('option', { value: NO_TAG }, '无标签'));
-  box.value = libTag; box.hidden = !tags.length;
+  const none = lib.filter(e => !tagsOf(e).length).length;
+  box.append(el('option', { value: '' }, '全部标签'), ...tags.map(([t, n]) => el('option', { value: t }, `${t}（${n}）`)), el('option', { value: NO_TAG }, `无标签（${none}）`));
+  box.value = libTag; box.hidden = !lib.length;
   const dl = $('#tagList'); dl.innerHTML = ''; tags.forEach(([t]) => dl.append(el('option', { value: t })));
 }
 function renderLibrary() {
   updateLibCount(); renderTagFilter(); updateSyncBtn();
   const list = $('#libList'); list.innerHTML = '';
   $('#libDup').textContent = dupMode ? '返回列表' : '查找重复';
-  if (dupMode) { renderDup(list); $('#libSelBar').hidden = true; renderBib(); return; }
+  if (dupMode) { renderDup(list); $('#libSelBar').hidden = true; $('#libPager').hidden = true; renderBib(); return; }
   for (const id of [...sel]) if (!lib.some(e => e.id === id)) sel.delete(id);
   const shown = lib.filter(e => T.TYPES[e.type] && libMatches(e));
   $('#libStat').textContent = lib.length ? lib.length + ' 条' : '';
@@ -1207,7 +1215,7 @@ function renderLibrary() {
   $('#libSelBar').hidden = !sel.size;
   $('#libSelInfo').textContent = `已选 ${sel.size} 条`;
   $$('[data-desktop]').forEach(b => { b.hidden = !D; });
-  if (!lib.length) list.append(el('div', { class: 'empty' }, icon('books'), '还没有文献。生成或批量处理后可存入这里。'));
+  if (!lib.length) list.append(el('div', { class: 'empty' }, icon('books'), '还没有文献。单个引注、批量引注的结果可存入这里。'));
   else if (!shown.length) list.append(el('div', { class: 'empty', text: '没有匹配的文献。' }));
   const want = shown.filter(e => openFiles.has(e.id)).flatMap(e => e.files.map(f => f.rel));
   let exists = {};
@@ -1220,14 +1228,77 @@ function renderLibrary() {
     } else exists = r || {};
   }
   if (D) checkNotes(shown);
-  for (const e of shown) list.append(libRow(e, exists));
+  $('#libGroup').value = libGroup;
+  // 先排出整份列表（分组标题 + 条目；折叠的组只有标题），再按条目数分页
+  const units = [];
+  const groups = libGroups(shown);
+  if (!groups) shown.forEach(e => units.push({ e }));
+  else for (const [key, name, items] of groups) {
+    const fk = libGroup + ':' + key, folded = libFold.has(fk);
+    units.push({ head: { fk, name, items, folded } });
+    if (!folded) items.forEach(e => units.push({ e, fk }));
+  }
+  const nItems = units.filter(u => u.e).length, size = libPageSize || Infinity;
+  const pages = Math.max(1, Math.ceil(nItems / size));
+  if (libPage >= pages) libPage = pages - 1;
+  const from = libPage * size, to = from + size;
+  let idx = 0, lastHead = null, shownHead = null;
+  const headRow = (h, cont) => {
+    const gcb = el('input', { type: 'checkbox', class: 'chk', 'aria-label': '选择“' + h.name + '”中的全部文献', onchange: ev => { for (const e of h.items) { if (ev.target.checked) sel.add(e.id); else sel.delete(e.id); } renderLibrary(); } });
+    gcb.checked = h.items.every(e => sel.has(e.id)); gcb.indeterminate = !gcb.checked && h.items.some(e => sel.has(e.id));
+    const toggle = () => { if (libFold.has(h.fk)) libFold.delete(h.fk); else libFold.add(h.fk); store.set('libFold', [...libFold]); renderLibrary(); };
+    return el('div', { class: 'lib-group' + (h.folded ? ' folded' : '') }, gcb,
+      el('button', { class: 'gname', 'aria-expanded': String(!h.folded), onclick: toggle }, h.name, el('span', { class: 'count' }, String(h.items.length)), cont ? el('span', { class: 'cont' }, '（续）') : null));
+  };
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (u.head) {
+      lastHead = u.head;
+      // 折叠的组：标题放在其后第一个条目所在的页（没有后续条目时放在最后一页）
+      if (u.head.folded) { const onPage = (idx >= from && idx < to) || (idx >= nItems && libPage === pages - 1); if (onPage) list.append(headRow(u.head)); }
+      continue;
+    }
+    if (idx >= from && idx < to) {
+      if (lastHead && shownHead !== lastHead) { list.append(headRow(lastHead, idx > 0 && idx === from && units[i - 1] && !units[i - 1].head)); shownHead = lastHead; }
+      list.append(libRow(u.e, exists));
+    }
+    idx++;
+  }
+  renderPager(pages, nItems);
   renderBib();
+}
+function renderPager(pages, n) {
+  const box = $('#libPager'); box.innerHTML = '';
+  box.hidden = dupMode || n <= 20;
+  if (box.hidden) return;
+  const go = p => { libPage = p; renderLibrary(); $('#libList').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  const sizeSel = el('select', { class: 'sm', 'aria-label': '每页条数', onchange: ev => { libPageSize = +ev.target.value; store.set('libPageSize', libPageSize); libPage = 0; renderLibrary(); } },
+    [[20, '每页 20 条'], [50, '每页 50 条'], [100, '每页 100 条'], [0, '全部显示']].map(([v, l]) => el('option', { value: v }, l)));
+  sizeSel.value = String(libPageSize);
+  if (pages > 1) box.append(
+    el('button', { class: 'btn ghost sm', disabled: libPage === 0, onclick: () => go(0) }, '首页'),
+    el('button', { class: 'btn ghost sm', disabled: libPage === 0, onclick: () => go(libPage - 1) }, '上一页'),
+    el('span', { class: 'pg-info' }, `第 ${libPage + 1} / ${pages} 页`),
+    el('button', { class: 'btn ghost sm', disabled: libPage >= pages - 1, onclick: () => go(libPage + 1) }, '下一页'),
+    el('button', { class: 'btn ghost sm', disabled: libPage >= pages - 1, onclick: () => go(pages - 1) }, '末页'));
+  box.append(el('span', { class: 'muted' }, `共 ${n} 条`), sizeSel);
+}
+/** 文献库分类显示：按文献类别（著作、论文……）或语种分组；不分类时返回 null */
+const LIB_LANGS = [['zh', '中文文献'], ['en', '英文文献'], ['ja', '日文文献'], ['other', '其他外文文献']];
+const LIB_CATS = ['book', 'article', 'web', 'law', 'case', 'other'];
+function libGroups(shown) {
+  if (!libGroup || !shown.length) return null;
+  const by = new Map();
+  const keyOf = e => { const t = T.TYPES[e.type]; return libGroup === 'cat' ? (LIB_CATS.includes(t.cat) ? t.cat : 'other') : (['zh', 'en', 'ja'].includes(t.lang) ? t.lang : 'other'); };
+  for (const e of shown) { const k = keyOf(e); if (!by.has(k)) by.set(k, []); by.get(k).push(e); }
+  if (libGroup === 'cat') return LIB_CATS.filter(k => by.has(k)).map(k => [k, X.CAT_LABEL[k], by.get(k)]);
+  return LIB_LANGS.filter(([k]) => by.has(k)).map(([k, n]) => [k, n, by.get(k)]);
 }
 function libRow(e, exists) {
   const r = T.formatCitation(e.type, e.data, opts());
   const cb = el('input', { type: 'checkbox', class: 'chk', checked: sel.has(e.id), 'aria-label': '选择这条文献', onchange: ev => { if (ev.target.checked) sel.add(e.id); else sel.delete(e.id); renderLibrary(); } });
   const meta = el('div', { class: 'meta' }, el('span', { class: 'badge' }, T.TYPES[e.type].label),
-    tagsOf(e).map(t => el('button', { class: 'tag' + (t === libTag ? ' on' : ''), title: '只看这个标签', onclick: () => { libTag = t === libTag ? '' : t; sel.clear(); renderLibrary(); } }, t)));
+    tagsOf(e).map(t => el('button', { class: 'tag' + (t === libTag ? ' on' : ''), title: '只看这个标签', onclick: () => { libTag = t === libTag ? '' : t; libPage = 0; sel.clear(); renderLibrary(); } }, t)));
   if (D) meta.append(el('button', { class: 'badge' + (e.files.length ? ' blue' : ''), style: 'border:0;cursor:pointer', onclick: () => { if (openFiles.has(e.id)) openFiles.delete(e.id); else openFiles.add(e.id); renderLibrary(); } }, icon('clip'), e.files.length ? `附件 ${e.files.length}` : '添加附件'));
   meta.append(el('span', { class: 'spacer' }),
     el('button', { class: 'btn ghost sm', onclick: () => { if (openMeta.has(e.id)) openMeta.delete(e.id); else openMeta.add(e.id); renderLibrary(); } }, '标签'),
@@ -1554,7 +1625,8 @@ $('#bibExp').onclick = ev => { ev.stopPropagation(); const on = !bibMenu.classLi
 $$('#bibExpPop button').forEach(b => b.onclick = () => { closeMenu(); exportBib(b.dataset.fmt); });
 document.addEventListener('click', ev => { if (!bibMenu.contains(ev.target)) closeMenu(); });
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') closeMenu(); });
-$('#libTag').onchange = ev => { libTag = ev.target.value; sel.clear(); renderLibrary(); };
+$('#libTag').onchange = ev => { libTag = ev.target.value; libPage = 0; sel.clear(); renderLibrary(); };
+$('#libGroup').onchange = ev => { libGroup = ev.target.value; libPage = 0; store.set('libGroup', libGroup); renderLibrary(); };
 $('#libDup').onclick = () => { dupMode = !dupMode; renderLibrary(); };
 $('#selTag').onclick = () => {
   const t = $('#selTagIn').value.trim(); if (!t) return toast('请先输入标签名');
@@ -1562,7 +1634,7 @@ $('#selTag').onclick = () => {
 };
 $('#selTagIn').onkeydown = ev => { if (ev.key === 'Enter') $('#selTag').click(); };
 $('#selCheck').onclick = checkSelected;
-$('#libSearch').oninput = e => { libQuery = e.target.value.trim(); renderLibrary(); };
+$('#libSearch').oninput = e => { libQuery = e.target.value.trim(); libPage = 0; renderLibrary(); };
 $('#libAll').onchange = e => { const shown = lib.filter(x => T.TYPES[x.type] && libMatches(x)); shown.forEach(x => (e.target.checked ? sel.add(x.id) : sel.delete(x.id))); renderLibrary(); };
 $('#selNone').onclick = () => { sel.clear(); renderLibrary(); };
 $('#selCopy').onclick = () => { const rs = selected().map(e => T.formatCitation(e.type, e.data, opts())); copyRich(rs.map(r => '<p>' + r.html + '</p>').join(''), rs.map(r => r.plain).join('\n')); };
@@ -1631,6 +1703,6 @@ if (D) {
   })();
 }
 if (S.updateCheck) setTimeout(() => checkUpdate(false), 3000);
-if (!store.get('introSeen', false)) setTimeout(showIntro, 400);   // 首次打开时显示使用说明
+if (!store.get('introSeen', false)) setTimeout(showIntro, 400);   // 首次打开时显示注意事项
 const lastPage = store.get('page', 'gen'); if (lastPage !== 'gen' && $('#pg-' + lastPage)) showPage(lastPage);
 })();
