@@ -1055,6 +1055,7 @@ function renderLibrary() {
       if (key !== existsKey) { existsKey = key; r.then(m => { existsCache = m || {}; if (want.some(x => existsCache[x] !== exists[x])) renderLibrary(); }); }
     } else exists = r || {};
   }
+  if (D) checkNotes(shown);
   for (const e of shown) list.append(libRow(e, exists));
   renderBib();
 }
@@ -1066,11 +1067,12 @@ function libRow(e, exists) {
   if (D) meta.append(el('button', { class: 'badge' + (e.files.length ? ' blue' : ''), style: 'border:0;cursor:pointer', onclick: () => { if (openFiles.has(e.id)) openFiles.delete(e.id); else openFiles.add(e.id); renderLibrary(); } }, icon('clip'), e.files.length ? `附件 ${e.files.length}` : '添加附件'));
   meta.append(el('span', { class: 'spacer' }),
     el('button', { class: 'btn ghost sm', onclick: () => { if (openMeta.has(e.id)) openMeta.delete(e.id); else openMeta.add(e.id); renderLibrary(); } }, '标签'),
-    el('button', { class: 'btn ghost sm' + (hasNote(e) ? ' has-note' : ''), title: hasNote(e) ? '打开笔记' : '新建笔记', onclick: () => openNote(e) }, hasNote(e) ? '笔记 ●' : '笔记'),
+    el('button', { class: 'btn ghost sm' + (noteMissing(e) ? ' note-missing' : hasNote(e) ? ' has-note' : ''), title: noteMissing(e) ? '笔记文件已不在库目录中' : hasNote(e) ? '打开笔记' : '新建笔记', onclick: () => openNote(e) }, noteMissing(e) ? '笔记（文件缺失）' : hasNote(e) ? '笔记 ●' : '笔记'),
+    ...(D && S.noteOpen === 'system' && hasNote(e) && !noteMissing(e) ? [el('button', { class: 'btn ghost sm danger icon-x', title: '删除笔记', 'aria-label': '删除笔记', onclick: () => deleteNote(e) }, '×')] : []),
     el('button', { class: 'btn ghost sm', onclick: () => copyRich(r.html, r.plain) }, '复制'),
     el('button', { class: 'btn ghost sm', onclick: () => loadIntoForm(e.type, e.data, '', e.id) }, '编辑'),
     el('button', { class: 'btn ghost sm danger', onclick: () => deleteEntries([e]) }, '删除'));
-  const prev = notePreview(e);
+  const prev = noteMissing(e) ? '' : notePreview(e);
   const body = el('div', { style: 'min-width:0' }, el('div', { class: 't', html: r.html }), prev && !openNotes.has(e.id) ? el('div', { class: 'memo', text: prev }) : null, meta);
   if (openMeta.has(e.id)) body.append(metaPanel(e));
   if (openNotes.has(e.id)) body.append(notePanel(e));
@@ -1108,12 +1110,40 @@ function noteSummary(md) {
   return String(md || '').split(/\n/).map(l => l.trim()).filter(l => l && !/^#{1,6}\s|^>\s?|^---+$/.test(l)).map(l => l.replace(/^(?:[-*+]|\d+[.)])\s+/, '')).join('；').replace(/[*_`]/g, '').slice(0, 160);
 }
 const notePreview = e => e.notePrev || noteSummary(e.noteText) || e.memo || '';
+// 桌面版：笔记文件是否还在库目录中（异步检查，结果变化时刷新列表）
+let noteExist = {}, noteExistKey = '';
+const noteMissing = e => !!(D && e.note && e.note.rel && noteExist[e.note.rel] === false);
+function checkNotes(shown) {
+  const rels = shown.filter(e => e.note && e.note.rel).map(e => e.note.rel);
+  const key = libDir() + '|' + rels.join('|');
+  if (!rels.length || key === noteExistKey) return;
+  noteExistKey = key;
+  Promise.resolve(D.files.exists({ dir: libDir(), rels })).then(m => {
+    const old = noteExist; noteExist = m || {};
+    if (rels.some(r => old[r] !== noteExist[r])) renderLibrary();
+  });
+}
+/** 删除笔记：笔记文件移到废纸篓 / 回收站，并去掉条目上的笔记记录 */
+async function deleteNote(e) {
+  const bin = D && D.platform === 'darwin' ? '废纸篓' : '回收站';
+  const file = D && e.note && e.note.rel && !noteMissing(e);
+  if (!(await ask('删除这条文献的笔记？' + (file ? `\n笔记文件会移到${bin}，可从${bin}恢复。` : '')))) return;
+  if (D && e.note && e.note.rel) { if (file) await D.files.trash({ dir: libDir(), rel: e.note.rel }); markGone(e, e.note.rel); }
+  delete e.note; delete e.notePrev; delete e.noteText; delete e.memo;
+  openNotes.delete(e.id); extNotes.delete(e.id); noteExistKey = '';
+  saveLib(); renderLibrary(); toast('笔记已删除');
+}
 function noteTemplate(e) {
   const r = T.formatCitation(e.type, e.data, opts());
   const title = U.stripBook(e.data.title || e.data.name || e.data.caseName || '') || '笔记';
   return `# ${title}\n\n> ${r.plain}\n\n` + (e.memo ? e.memo + '\n' : '');
 }
 async function ensureNoteFile(e) {
+  if (e.note && e.note.rel && noteMissing(e)) {   // 文件已被删除：按原路径重新创建
+    const w = await D.files.noteWrite({ dir: libDir(), rel: e.note.rel, content: noteTemplate(e) });
+    if (w.error) { toast('无法创建笔记：' + w.error); return null; }
+    noteExist[e.note.rel] = true; return e.note.rel;
+  }
   if (e.note && e.note.rel) return e.note.rel;
   const r = await D.files.noteCreate({ dir: libDir(), name: noteName(e), content: e.noteText || noteTemplate(e) });
   if (r.error) { toast('无法创建笔记：' + r.error); return null; }
@@ -1121,7 +1151,7 @@ async function ensureNoteFile(e) {
   return r.rel;
 }
 async function openNote(e) {
-  if (D && S.noteOpen === 'system') {
+  if (D && S.noteOpen === 'system' && !noteMissing(e)) {
     const rel = await ensureNoteFile(e); if (!rel) return;
     const err = await D.files.open({ dir: libDir(), rel });
     if (err) toast('无法打开：' + err); else extNotes.add(e.id);
@@ -1170,7 +1200,7 @@ function notePanel(e) {
   (async () => {
     if (D && e.note && e.note.rel) {
       try { ta.value = await D.files.noteRead({ dir: libDir(), rel: e.note.rel }); }
-      catch (err) { ta.value = noteTemplate(e); state.textContent = String(err).includes('不存在') ? '笔记文件不存在，编辑后会重新创建' : String(err); }
+      catch (err) { ta.value = noteTemplate(e); state.textContent = String(err).includes('不存在') ? '笔记文件已被删除：编辑后会重新创建，或点“删除笔记”去掉这条记录' : String(err); }
     } else ta.value = e.noteText || noteTemplate(e);
     loaded = true; if (!ta.value.trim()) ta.value = noteTemplate(e);
   })();
@@ -1178,11 +1208,13 @@ function notePanel(e) {
   if (D) btns.push(
     el('button', { class: 'btn ghost sm', onclick: async () => { if (timer) await save(); const rel = await ensureNoteFile(e); if (!rel) return; await save(); const err = await D.files.open({ dir: libDir(), rel }); if (err) toast('无法打开：' + err); else { extNotes.add(e.id); openNotes.delete(e.id); renderLibrary(); } } }, '用默认应用打开'),
     el('button', { class: 'btn ghost sm', onclick: async () => { const rel = await ensureNoteFile(e); if (rel) D.files.reveal({ dir: libDir(), rel }); } }, D.platform === 'darwin' ? '在访达中显示' : '在文件夹中显示'));
+  if (hasNote(e)) btns.push(el('button', { class: 'btn ghost sm danger', onclick: () => { clearTimeout(timer); timer = null; deleteNote(e); } }, '删除笔记'));
   return el('div', { class: 'note-panel' }, ta, view,
     el('div', { class: 'btns' }, el('button', { class: 'btn tinted sm', onclick: async () => { if (loaded && timer) await save(); openNotes.delete(e.id); renderLibrary(); } }, '完成'), ...btns, el('span', { class: 'spacer' }), state));
 }
 // 用外部应用编辑后回到本程序：刷新笔记摘要
 window.addEventListener('focus', async () => {
+  if (D && $('#pg-lib').classList.contains('on')) { noteExistKey = ''; renderLibrary(); }   // 在访达中删除了笔记文件等情况
   if (!D || !extNotes.size) return;
   let changed = false;
   for (const id of extNotes) {

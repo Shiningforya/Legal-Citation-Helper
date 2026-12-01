@@ -95,6 +95,7 @@ function conflictRel(rel, now) {
 }
 
 /* ---------- WebDAV ---------- */
+const ABSENT = [404, 409, 410];
 function basicAuth(user, pass) {
   const bytes = new TextEncoder().encode(user + ':' + pass);
   let bin = ''; bytes.forEach(b => { bin += String.fromCharCode(b); });
@@ -150,19 +151,23 @@ async function davSync(ctx, cfg, local, state, attempt) {
     try { remote = Object.assign(remote, JSON.parse(r.text)); } catch (e) { throw new Error('云端的 index.json 已损坏，请在服务器上删除或改名后再同步'); }
     etag = r.etag || null; exists = true;
   }
-  else if (r.status !== 404) throw new Error(davError(r.status, '读取 index.json'));
+  // 文件不存在：多数服务器返回 404；坚果云在所在文件夹也不存在时返回 409
+  else if (!ABSENT.includes(r.status)) throw new Error(davError(r.status, '读取 index.json'));
   const stamp = exists ? (remote.updated || 0) + '|' + (remote.device || '') : '';
 
   // 2. 确保远程文件夹存在
   const made = new Set();
-  const mkcol = async url => {
+  const mkcol = async (url, top) => {
     if (made.has(url)) return;
     const m = await ctx.request('MKCOL', url, { headers: H() });
     if (m.error) throw new Error('无法创建云端文件夹：' + m.error);
-    if (![201, 200, 405, 301].includes(m.status)) throw new Error(davError(m.status, '创建云端文件夹'));
+    if (![201, 200, 405, 301].includes(m.status)) {
+      if (top && [403, 409].includes(m.status)) throw new Error(`服务器不允许自动创建文件夹（${m.status}）。请先在网盘中新建文件夹“${folders.join('/')}”，再同步`);
+      throw new Error(davError(m.status, '创建云端文件夹'));
+    }
     made.add(url);
   };
-  if (!exists) { let u = server; for (const f of folders) { u += encodeURIComponent(f) + '/'; await mkcol(u); } }
+  if (!exists) { let u = server; for (const f of folders) { u += encodeURIComponent(f) + '/'; await mkcol(u, true); } }
 
   // 3. 合并条目
   let entries = local.entries, tombs = local.tombs || {}, mergeStats = { added: 0, updated: 0, removed: 0 };
@@ -222,7 +227,7 @@ async function davSync(ctx, cfg, local, state, attempt) {
           last[a.rel] = { rev: files[a.rel].rev, size: st[0], mtime: st[1], note };
         } else if (a.op === 'delRemote') {
           const d = await ctx.request('DELETE', url(a.rel), { headers: H() });
-          if (!d.error && [200, 204, 404].includes(d.status)) { delete files[a.rel]; stats.delRemote++; }
+          if (!d.error && [200, 204, ...ABSENT].includes(d.status)) { delete files[a.rel]; stats.delRemote++; }
         } else if (a.op === 'trashLocal') {
           await ctx.trash(a.rel); stats.trashed++;
         } else if (a.op === 'forget') delete last[a.rel];
@@ -237,7 +242,7 @@ async function davSync(ctx, cfg, local, state, attempt) {
     const chk = await ctx.request('GET', base + 'index.json', { headers: H() });
     let now2 = '';
     if (chk.status === 200) { try { const j = JSON.parse(chk.text); now2 = (j.updated || 0) + '|' + (j.device || ''); } catch (e) { now2 = 'bad'; } }
-    if (!chk.error && (chk.status === 200 || chk.status === 404) && now2 !== stamp) return davSync(ctx, cfg, local, { last }, (attempt || 0) + 1);
+    if (!chk.error && (chk.status === 200 || ABSENT.includes(chk.status)) && now2 !== stamp) return davSync(ctx, cfg, local, { last }, (attempt || 0) + 1);
   }
   const index = { app: 'legal-citation-helper', v: 1, updated: now, device: cfg.device,
     entries: cfg.what.entries ? entries : remote.entries, tombs: cfg.what.entries ? tombs : remote.tombs || {}, files,

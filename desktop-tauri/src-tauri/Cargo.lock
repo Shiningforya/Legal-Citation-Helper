@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "legal-citation-helper"
-version = "3.2.0"
+version = "3.2.2"
 dependencies = [
  "keyring",
  "reqwest 0.12.28",
