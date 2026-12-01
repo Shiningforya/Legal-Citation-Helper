@@ -483,6 +483,13 @@ function runQuick() {
   if (!raw) { toast('请先输入内容'); return; }
   const id = ON.detectId(raw);
   if (id) { runLookup(id); return; }
+  if (X.SHORT_CITE && X.SHORT_CITE.test(X.stripNumber(raw).body)) {   // 同上、同前注等只能结合前面的脚注处理
+    $('#qStatus').innerHTML = '';
+    $('#qStatus').append(el('div', { class: 'status-line' }, el('span', { class: 'badge orange' }, '再次引用'),
+      el('span', { class: 'small' }, '“同上”“同前注”等略写要结合前面的脚注才能处理，请把整段脚注粘贴到“批量处理”。'),
+      el('button', { class: 'btn ghost sm', onclick: () => { $('#btIn').value = raw; setBatchMode('paste'); showPage('batch'); } }, '去批量处理')));
+    return;
+  }
   const multi = X.parseStructured(raw);
   if (multi && multi.length > 1) { $('#btIn').value = raw; setBatchMode('paste'); showPage('batch'); runBatch(); return; }
   const r = X.parseLoose(raw);

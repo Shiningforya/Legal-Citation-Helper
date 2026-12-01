@@ -99,13 +99,15 @@ function parseCNGeneric(s0) {
     if (!issue && (m = rest.match(/(?<!\d)(\d{1,4})\s*[(（]\s*0*(\d{1,2})\s*[)）]/))) { if (!/^(19|20)\d{2}$/.test(m[1])) vol = vol || m[1]; issue = m[2]; }
     if (!issue && (m = rest.match(/(?<![\d.])(\d{1,3})\.(\d{1,2})(?![\d.])/))) { vol = vol || m[1]; issue = m[2]; }
     if (!vol && (m = rest.match(/^\s*(\d{1,3})(?=\s*[,，(（])/)) && !/^(19|20)\d{2}$/.test(m[1])) vol = m[1];
-    let page = '';
-    if ((m = rest.match(/第\s*([\d\-–—～~、,，\s]+?)\s*页/)) || (m = rest.match(/[:：]\s*(\d+(?:\s*[-–—～~]\s*\d+)?)\s*$/)) || (m = rest.match(/[Pp]{1,2}\.?\s*(\d+(?:\s*[-–—～~]\s*\d+)?)/)) || (m = rest.match(/[,，]\s*(\d+\s*[-–—～~]\s*\d+)\s*$/))) page = m[1].trim();
+    let page = '', explicit = false;
+    if ((m = rest.match(/第\s*([\d\-–—～~、,，\s]+?)\s*页/))) { page = m[1].trim(); explicit = true; }   // 手册写法：作者写明的所引页码
+    else if ((m = rest.match(/[:：]\s*(\d+(?:\s*[-–—～~]\s*\d+)?)\s*$/)) || (m = rest.match(/[Pp]{1,2}\.?\s*(\d+(?:\s*[-–—～~]\s*\d+)?)/)) || (m = rest.match(/[,，]\s*(\d+\s*[-–—～~]\s*\d+)\s*$/))) page = m[1].trim();
     if (!year) return null;
-    Object.assign(d, { journal: jname, year, issue, page });
     if (tw) { d.style = 'vq'; if (vol) d.volume = vol; }
     if (!issue) notes.push('没有找到期号，请补充');
-    if (page && /[-–—～~]/.test(page)) notes.push('页码像是文章起止页；引注应标所引内容的具体页码，概括引用可删除页码');
+    // Zotero / APA / MLA 等参考文献格式中的页码范围是文章起止页（第48条）
+    if (page && !explicit && /[-–—～~]/.test(page)) { notes.push(`原引注中的“${page.replace(/\s+/g, '')}”是文章起止页，已略去；引用特定内容时请补充页码（第48条）`); d.page = ''; page = ''; }
+    Object.assign(d, { journal: jname, year, issue, page });
     return { type: 'cn_article', data: d, conf: jm || issue ? 'high' : 'mid', via: '中文引注（通用识别）', notes };
   }
   // 图书：题名后出现出版社

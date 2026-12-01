@@ -1,6 +1,6 @@
 [package]
 name = "legal-citation-helper"
-version = "3.2.3"
+version = "3.2.4"
 description = "法学引注助手"
 edition = "2021"
 

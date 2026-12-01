@@ -341,10 +341,13 @@ function parseGBT(s0) {
   if (base === 'J') {
     const j = (segs.join('. ')).match(/^(.+?)\s*[,，]\s*(\d{4})\s*(?:[,，]\s*)?(?:(\d+)\s*)?(?:[(（]\s*([^)）]*?)\s*[)）])?\s*(?:[:：]\s*(.+?))?\s*$/);
     if (!j) return null;
-    const pages = cleanGbtPages(j[5], notes);
+    let pages = cleanGbtPages(j[5], notes);
+    // GB/T 参考文献中的页码范围是文章起止页，不是所引页码（第48条）
+    const span = zh && pages && /[-–—～~]/.test(pages);
+    if (span) { notes.push(`原引注中的“${pages}”是文章起止页，已略去；引用特定内容时请补充页码（第48条）`); pages = ''; }
     if (zh) { type = 'cn_article'; Object.assign(d, { authors, title, journal: j[1], year: j[2], issue: (j[4] || '').replace(/^0+(?=\d)/, ''), page: pages }); if (j[3]) { d.volume = j[3]; } }
     else { type = 'en_article'; Object.assign(d, { authors, title, journal: j[1], year: j[2], volume: j[3] || '', issue: j[4] || '', first: (pages || '').split('-')[0] }); if (pages && /-/.test(pages)) notes.push('GB/T页码为文章起止页，写法①只保留首页'); }
-    if (pages && zh) notes.push('GB/T中的页码通常为文章起止页；引注应标所引内容的具体页码，概括引用可删除页码');
+    if (pages && zh && !span) notes.push('GB/T中的页码通常为文章起止页；如这是所引内容的页码可保留，否则请改为具体页码');
   } else if (base === 'N') {
     const n = segs.join('. ').match(/^(.+?)\s*[,，]\s*(\d{4}-\d{1,2}-\d{1,2})\s*(?:[(（]\s*0*([A-Za-z]?\d+)\s*[)）])?/);
     if (!n) return null;
@@ -473,9 +476,11 @@ function parseEN(s0) {
     return { type: 'en_book', data: { authors: m[1], title: m[2], edition: m[3] || '', publisher: m[4], year: m[5] }, conf: 'high', via: 'Chicago' };
   }
   // Bluebook 图书：RICHARD A. POSNER, ECONOMIC ANALYSIS OF LAW 25 (9th ed. 2014)
-  if ((m = body.match(/^(.+?),\s+(.+?)\s+(\d+(?:[-–]\d+)?)?\s*\((?:(.+?)\s+)?(?:(\d+)(?:st|nd|rd|th)\s+ed\.\s*)?(\d{4})\)$/)) && !/\d+\s+[A-Z].*\s\d+$/.test(m[2])) {
+  // 版次：9th ed. / 2d ed. / 3d ed.（Bluebook 写法）/ rev. ed.
+  if ((m = body.match(/^(.+?),\s+(.+?)\s+(\d+(?:[-–]\d+)?)?\s*\((?:(.+?)\s+)?(?:(\d+)(?:st|nd|rd|th|d)\s+ed\.\s*)?(\d{4})\)$/)) && !/\d+\s+[A-Z].*\s\d+$/.test(m[2])) {
     let pub = m[4] || '', ed = m[5] || '';
-    const em = pub.match(/^(?:(.*?)\s+)?(\d+)(?:st|nd|rd|th)\s+ed\.$/); if (em) { ed = em[2]; pub = em[1] || ''; }
+    const em = pub.match(/^(?:(.*?)\s+)?(\d+)(?:st|nd|rd|th|d)\s+ed\.$/); if (em) { ed = em[2]; pub = em[1] || ''; }
+    const rm = pub.match(/^(?:(.*?)\s+)?(rev\.|revised|abr\.|abridged|student|special)\s+ed\.$/i); if (rm) { ed = rm[2].toLowerCase().replace(/^revised$/, 'rev.').replace(/^abridged$/, 'abr.') + ' ed.'; pub = rm[1] || ''; }
     return { type: 'en_book', data: { authors: m[1], title: m[2], page: m[3] || '', publisher: pub, edition: ed, year: m[6] }, conf: 'mid', via: 'Bluebook 图书', notes: pub ? [] : ['Bluebook图书格式不含出版社，请补充'] };
   }
   // 本手册图书 / 文集
@@ -484,6 +489,8 @@ function parseEN(s0) {
     const inm = head.match(/^(.+?),\s+(.+?),\s+in\s+(.+?)\s+(eds?\.),\s+(.+)$/);
     if (inm) return { type: 'en_chapter', data: { authors: inm[1], title: unItal(inm[2]), editors: inm[3], book: inm[5], publisher: m[5], year: m[6], page: m[7] || '' }, conf: 'high', via: '英文文集' };
     const nt = namesAndTitle(head);
+    const em = String(nt.title).match(/^(.+?),\s*((?:\d+(?:st|nd|rd|th|d)|rev\.|revised)\s+ed\.)$/i);   // 本手册以外的写法：书名, 9th ed., 出版社
+    if (em && !m[3]) { nt.title = em[1]; m[3] = em[2].replace(/(\d+)d\b/, '$1'); }
     let a = nt.authors, role = '';
     const rm = a.match(/\s+(chief ed\.|eds?\.)$/); if (rm) { role = rm[1].startsWith('chief') ? 'chief ed.' : 'ed.'; a = a.slice(0, rm.index); }
     return { type: 'en_book', data: { authors: a, role, title: unItal(nt.title), edition: m[3] || '', translators: m[4] || '', publisher: m[5], year: m[6], page: m[7] || '' }, conf: 'high', via: '英文图书' };
@@ -494,6 +501,33 @@ function parseEN(s0) {
     return { type: 'en_news', data: { authors: nt.authors, title: unItal(nt.title), paper: m[2], date: m[3], loc: m[4] || '' }, conf: 'mid', via: '英文报刊' };
   }
   return null;
+}
+
+/* ---------- 德文图书（第123条） ----------
+ * Claus Roxin, Strafrecht Allgemeiner Teil, Band I, 4. Aufl., C.H.Beck, 2006, § 15 Rn. 19.
+ * Ralf Dreier/Stanley L. Paulson (Hrsg.), Gustav Radbruch Rechtsphilosophie, 2. Aufl., C.F.Müller, 2003, S. 181. */
+const DE_SIGNAL = /\d\.\s*Aufl\.|\bBand\s+[IVXLC\d]+\b|\bBd\.\s*[IVXLC\d]|\bS\.\s*\d|\bRn\.|\(Hrsg\.\)|\bHrsg\./;
+function parseDE(s0) {
+  const s = clean(s0).replace(/\.$/, '');
+  if (!DE_SIGNAL.test(s)) return null;
+  const m = s.match(/^(.+?),\s+(.+?)(?:,\s+(?:Band|Bd\.)\s+([IVXLC\d]+))?(?:,\s+(\d+)\.\s*Aufl\.)?,\s+(?:([A-ZÄÖÜ][\wäöüß\-]+(?:\s[A-ZÄÖÜ][\wäöüß\-]+)?)\s*:\s*)?([^,]+?),\s+(\d{4})(?:,\s+(.+?))?$/);
+  if (!m) return null;
+  const notes = [];
+  let authors = m[1], role = false;
+  if (/\(\s*Hrsg\.\s*\)$/.test(authors)) { role = true; authors = authors.replace(/\s*\(\s*Hrsg\.\s*\)$/, ''); }
+  if (m[5]) notes.push(`已删除出版地“${m[5]}”（第123条示例不标出版地）`);
+  let page = (m[8] || '').trim();
+  const sm = page.match(/^S\.\s*(\d+(?:\s*[-–]\s*\d+)?(?:\s*f{1,2}\.)?)$/); if (sm) page = sm[1];
+  return { type: 'de_book', data: { authors, role, title: m[2], band: m[3] || '', edition: m[4] || '', publisher: m[6].trim(), year: m[7], page }, conf: 'high', via: '德文图书', notes };
+}
+
+/* ---------- 指导性案例的另一种写法：最高人民法院指导案例15号：案名 ---------- */
+function parseGuidingRev(s0) {
+  const s = clean(s0).replace(/[。.]$/, '');
+  const m = s.match(/^(最高人民(?:法院|检察院))\s*(?:发布的)?\s*(?:第\s*)?(?:指导性?案例|指导案例)\s*(?:第\s*)?(\d+)\s*号\s*[：:，,]?\s*(.{4,}?案)\s*(?:[（(]\s*((?:19|20)\d{2})\s*年?\s*[)）])?$/);
+  if (!m) return null;
+  return { type: 'cn_guiding', data: { caseName: m[3], organ: m[1], num: m[2], year: m[4] || '' }, conf: 'high', via: '指导性案例',
+    notes: m[4] ? [] : ['请补充指导性案例的发布年份，如“（2014年）”'] };
 }
 
 /* ---------- 日文 ---------- */
@@ -512,6 +546,18 @@ function parseJP(s0) {
 }
 
 /* ---------- 结构化导入：RIS / EndNote / BibTeX ---------- */
+/** 逐条取出 BibTeX 记录：[整段, 类型, 字段部分]；按大括号配对，记录可以写在一行 */
+function bibEntries(t) {
+  const out = []; const re = /@(\w+)\s*\{/g; let m;
+  while ((m = re.exec(t))) {
+    let depth = 1, i = re.lastIndex;
+    for (; i < t.length && depth; i++) { if (t[i] === '{') depth++; else if (t[i] === '}') depth--; }
+    const inner = t.slice(re.lastIndex, i - 1), comma = inner.indexOf(',');
+    if (comma >= 0) out.push([t.slice(m.index, i), m[1], inner.slice(comma + 1)]);
+    re.lastIndex = i;
+  }
+  return out;
+}
 function recToItem(r) {
   if (!clean(r.title)) return null;
   const zh = hasCJK((r.title || '') + (r.journal || '') + (r.authors || []).join(''));
@@ -580,8 +626,7 @@ function parseStructured(text) {
     return out.length ? out : null;
   }
   if (/@\w+\s*\{/.test(t)) {
-    const re = /@(\w+)\s*\{\s*[^,]*,([\s\S]*?)\n\s*\}/g; let m;
-    while ((m = re.exec(t + '\n'))) {
+    for (const m of bibEntries(t)) {
       const r = { kind: m[1].toLowerCase(), via: 'BibTeX', authors: [], editors: [] };
       const fre = /(\w+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|(\d+))/g; let fm;
       while ((fm = fre.exec(m[2]))) {
@@ -610,8 +655,8 @@ function parseAny(text) {
   const tryAll = [];
   if (GBT_RE.test(body)) tryAll.push(parseGBT);
   if (/[『「]/.test(body) || /^(大|最|.{1,6}(高|地|家|簡))(判|決)/.test(body)) tryAll.push(parseJP);
-  if (hasCJK(body)) tryAll.push(parseCase, parseLaw, parseLegacyCN, root.CiteParse.parseCNGeneric, parseWebCN);
-  else tryAll.push(parseEN);
+  if (hasCJK(body)) tryAll.push(parseGuidingRev, parseCase, parseLaw, parseLegacyCN, root.CiteParse.parseCNGeneric, parseWebCN);
+  else tryAll.push(parseDE, parseEN);
   let fallback = null;
   for (const fn of tryAll) {
     if (!fn) continue;

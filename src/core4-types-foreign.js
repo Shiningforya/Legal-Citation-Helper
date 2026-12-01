@@ -38,9 +38,22 @@ function stripPlace(p, ctx) {
 }
 const fixV = n => clean(n).replace(/\s+(?:v\.?|vs\.?|V\.|versus)\s+/g, ' ' + ital('v.') + ' ').replace(/\bex parte\b/gi, ital('ex parte'));
 
+// 中文引领词出现在外文引注前时，换成该语种的写法（第99条：概括引用用 See，又见用 also see；直接引用不用引领词）
+const LEAD_MAP = {
+  en: { 参见: 'See', 见: '', 又见: 'Also see', 另见: 'Also see' },
+  de: { 参见: 'Vgl.', 见: '', 又见: 'Siehe auch', 另见: 'Siehe auch' },
+  ru: { 参见: 'См.', 见: '', 又见: 'См. также', 另见: 'См. также' },
+};
+function leadFor(lead, lang) {
+  lead = clean(lead);
+  if (!lead || !/[\u4e00-\u9fff]/.test(lead)) return lead;
+  const m = LEAD_MAP[lang] || {};
+  return lead in m ? m[lead] : '';
+}
 function finishLatin(body, d, lang) {
   let s = String(body).replace(/[\s,;]+$/, '');
-  if (d.lead) s = d.lead + ' ' + s;
+  const lead = leadFor(d.lead, lang);
+  if (lead) s = lead + ' ' + s;
   if (!/[.?!]$/.test(U.toPlain(s))) s += '.';
   if (clean(d.note)) s += ' ' + clean(d.note);
   return s;

@@ -134,13 +134,18 @@ function looseEN(raw) {
 }
 
 /** 一句话 / 任意文本 → 字段。先尝试严格识别，再做宽松拆解 */
+const SHORT_CITE = /^(?:参见|又见|另见|见)?\s*(?:同上|同前|前引|前注|上引|Ibid\b|Id\.|supra\b)/i;
 function parseLoose(text) {
   const raw = String(text || '').trim();
   if (!raw) return null;
+  if (SHORT_CITE.test(X.stripNumber(raw).body)) return null;   // 同上、同前注等：须与前面的脚注一起处理
   const strict = X.parseAny(raw);
   if (strict && strict.conf === 'high') return strict;
   let loose = null;
   try { loose = hasCJK(raw) ? looseCN(raw) : looseEN(raw); } catch (e) { loose = null; }
+  // 规则识别结果不比一句话拆解差时（如 Bluebook 图书缺出版社而置信度为中），仍用规则识别结果
+  const score = r => (r && r.data ? Object.values(r.data).filter(v => String(v || '').trim()).length + (r.data.title && (r.data.authors || r.data.editors) ? 2 : 0) : -1);
+  if (strict && strict.conf !== 'low' && score(strict) >= score(loose)) return strict;
   if (loose) { loose.notes = ['按一句话拆解推测，请核对各字段'].concat(loose.notes || []); return loose; }
   return strict;
 }
@@ -321,5 +326,5 @@ function normalizeAI(obj) {
   return { type: obj.type, data: d, conf: 'high', via: 'AI 拆解', notes: (obj.notes || []).map(String).filter(Boolean) };
 }
 
-Object.assign(X, { parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, typeCatalog });
+Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, typeCatalog });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
