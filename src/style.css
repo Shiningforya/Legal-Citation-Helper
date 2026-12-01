@@ -289,10 +289,11 @@ input.chk:checked::after { content: ""; width: 10px; height: 6px; border: 2px so
 input.chk:indeterminate::after { content: ""; width: 10px; height: 2px; background: #fff; border-radius: 1px; }
 input.chk:disabled { opacity: .4; cursor: default; }
 .lib-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 14px 20px 0 28px; }
-.lib-tools .search.sm { flex: 1 1 220px; min-width: 0; }
+.lib-tools .search.sm { flex: 1 1 160px; min-width: 0; }
 .search.sm { margin: 0; flex: 1; }
 .search.sm input { height: 36px; font-size: 14px; background: var(--fill-2); border-radius: 10px; }
-.selbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 20px 0; padding: 8px 10px 8px 14px; border-radius: 12px; background: var(--accent-soft); font-size: 13.5px; font-weight: 500; color: var(--accent); }
+/* 选中栏：悬浮在“我的文献”卡片底部（随页面滚动保持可见），不占列表上方的位置 */
+.selbar { position: sticky; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 12px 12px; padding: 8px 10px 8px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); box-shadow: 0 6px 24px rgba(0, 0, 0, .16), 0 0 0 .5px var(--sep); font-size: 13.5px; font-weight: 500; color: var(--accent); }
 .selbar .btn { background: var(--surface); }
 .lib-row { grid-template-columns: 28px minmax(0, 1fr) !important; align-items: start; }
 .lib-row .cb { padding-top: 6px; }
@@ -312,7 +313,8 @@ input.chk:disabled { opacity: .4; cursor: default; }
 .tpl-preview { font-size: 12.5px; color: var(--muted); word-break: break-all; }
 .tok { border: 0; background: var(--fill-2); border-radius: 6px; padding: 2px 7px; font-size: 12px; cursor: pointer; color: var(--ink-2); }
 .tok:hover { background: var(--fill); }
-@media (max-width: 720px) { .lib-tools { padding-left: 24px; padding-right: 16px; } .selbar { margin-left: 16px; margin-right: 16px; } }
+@media (max-width: 480px) { #pg-lib .card-head { gap: 4px; padding-left: 16px; padding-right: 12px; } #pg-lib .card-head .btn.ghost.sm { padding: 5px 7px; } #libStat { display: none; } }
+@media (max-width: 720px) { .lib-tools { padding-left: 24px; padding-right: 16px; } .selbar { margin-left: 10px; margin-right: 10px; bottom: calc(72px + env(safe-area-inset-bottom)); } }
 
 /* ---------- 3.1：参考文献选项与导出菜单 ---------- */
 select.sm { width: auto; height: 32px; padding: 4px 30px 4px 12px; font-size: 13px; border-radius: 9px; background-color: var(--fill-2); border-color: transparent; background-position: right 9px center; }

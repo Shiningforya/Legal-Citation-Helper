@@ -146,6 +146,7 @@
     <div class="two">
       <div class="card">
         <div class="card-head"><span class="title">我的文献</span><span class="muted small" id="libStat"></span><span class="spacer"></span>
+          <button class="btn ghost sm" id="libDup" title="查找标题相同或高度相似的条目">查找重复</button>
           <label class="btn ghost sm" style="cursor:pointer">导入备份<input type="file" id="libImport" accept=".json,application/json" hidden></label>
           <button class="btn ghost sm" id="libSync" hidden>同步</button>
           <button class="btn ghost sm" id="libExportAll">导出全部</button>
@@ -159,8 +160,9 @@
             <option value="cat">按文献类别</option>
             <option value="lang">按语种</option>
           </select>
-          <button class="btn ghost sm" id="libDup" title="查找标题相同或高度相似的条目">查找重复</button>
         </div>
+        <div class="rows" id="libList"></div>
+        <div class="pager" id="libPager" hidden></div>
         <div class="selbar" id="libSelBar" hidden>
           <span id="libSelInfo"></span><span class="spacer"></span>
           <span class="tag-add"><input id="selTagIn" placeholder="标签" list="tagList" aria-label="标签名"><button class="btn sm" id="selTag">加标签</button></span>
@@ -171,8 +173,6 @@
           <button class="btn sm danger" id="selDelete">删除</button>
           <button class="btn ghost sm" id="selNone">取消选择</button>
         </div>
-        <div class="rows" id="libList"></div>
-        <div class="pager" id="libPager" hidden></div>
       </div>
       <div class="card">
         <div class="card-head"><span class="title">参考文献</span><span class="muted small" id="bibScope"></span><span class="spacer"></span><span class="badge">第22条</span></div>
