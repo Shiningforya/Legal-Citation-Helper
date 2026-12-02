@@ -207,7 +207,8 @@ details.disc li { margin: 5px 0; }
 
 /* ---------- 文献库 ---------- */
 .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
-.bib { margin: 14px 20px 0; padding: 16px 18px; background: var(--surface-2); border-radius: 14px; font: 15px/1.9 var(--serif); }
+.bib-head { flex-wrap: wrap; row-gap: 8px; }
+.bib { margin: 14px 20px 20px; padding: 16px 18px; background: var(--surface-2); border-radius: 14px; font: 15px/1.9 var(--serif); }
 .bib h4 { font: 600 13px/1.4 var(--sans); color: var(--muted); margin: 14px 0 6px; }
 .bib h4:first-child { margin-top: 0; }
 .bib p { margin: 0 0 4px; padding-left: 2em; text-indent: -2em; }
@@ -331,6 +332,7 @@ select.sm { width: auto; height: 32px; padding: 4px 30px 4px 12px; font-size: 13
 .menu { position: relative; display: inline-block; }
 .menu-pop { display: none; position: absolute; left: 0; bottom: calc(100% + 6px); min-width: 290px; padding: 6px; border-radius: 12px; background: var(--surface); box-shadow: 0 10px 30px rgba(0, 0, 0, .16), 0 0 0 .5px var(--sep); z-index: 30; }
 .menu.on .menu-pop { display: block; }
+.menu.down .menu-pop { left: auto; right: 0; bottom: auto; top: calc(100% + 6px); z-index: 20; }
 .menu-pop button { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: 12px; border: 0; background: transparent; color: var(--ink); font-size: 14px; text-align: left; padding: 8px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
 .menu-pop button:hover { background: var(--accent); color: #fff; }
 .menu-pop button:hover .muted { color: rgba(255, 255, 255, .8); }

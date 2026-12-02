@@ -29,7 +29,7 @@ function looseCN(raw) {
   const take = (re, fn) => { const m = s.match(re); if (!m) return false; const r = fn(m); if (r === false) return false; s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); return true; };
 
   take(/https?:\/\/[^\s，,；;。]+/, m => { d.url = m[0]; });
-  take(/(\d{4}\s*[年\-\/.]\s*\d{1,2}\s*[月\-\/.]\s*\d{1,2}\s*日?)\s*(?:访问|浏览|查阅)/, m => { d.access = m[1]; });
+  take(/(\d{4}\s*[年\-\/.]\s*\d{1,2}\s*[月\-\/.]\s*\d{1,2}\s*日?)\s*(?:最后)?(?:访问|浏览|查阅)/, m => { d.access = m[1]; });
   take(/(?:微信)?公众号\s*[“"「]?([^”"」\s，,]{2,20}?)[”"」]?(?=[\s，,]|\d|发布|推送|$)/, m => { kind = 'wechat'; d.account = m[1]; });
   take(/(博士|硕士|学士)(?:学位)?论文/, m => { kind = 'thesis'; d.degree = m[1]; });
   if (kind === 'thesis') take(/([一-鿿]{2,16}?(?:大学|学院|研究院|研究所|党校))/, m => { d.school = m[1]; });
@@ -134,7 +134,7 @@ function looseEN(raw) {
 }
 
 /** 自然语言 / 任意文本 → 字段。先尝试严格识别，再做宽松拆解 */
-const SHORT_CITE = /^(?:参见|又见|另见|见)?\s*(?:同上|同前|前引|前注|上引|Ibid\b|Id\.|supra\b)/i;
+const SHORT_CITE = /^(?:参见|又见|另见|见)?\s*(?:同上|同前|前引|前注|上引|Ibid\b|Id\.|supra\b)|,\s*supra note\b|\bop\. cit\.|,\s*cit\.,|\(Fn\.\s*\d+\)|前掲注|^См\. прим/i;
 function parseLoose(text) {
   const raw = String(text || '').trim();
   if (!raw) return null;
@@ -320,12 +320,19 @@ function checkAI(r, raw) {
   for (const k of ['intro', 'note']) if (d[k]) { if (norm(src).includes(norm(d[k]))) d[k] = X.tidyText(d[k]); else delete d[k]; }
   return r;
 }
+const FREE_TEXT = /^(?:帮我|请|我想|我要|引用一下)/;
 /** 原文中没有写入任何字段的内容：{ cover: 保留的比例, nums: 漏掉的数字 } */
-function lostIn(raw, type, data) {
+/** 去掉序号、附注、DOI、网址、访问日期之后的文字 */
+function bareText(raw) {
   let s = X.stripRemarks(X.stripNumber(String(raw || '')).body).s;
-  s = X.dropDoi(s).replace(/https?:\/\/\S+/g, ' ').replace(/[\[［]\s*(?:\d{4}-\d{1,2}-\d{1,2}|[A-Z]{1,2}(?:\/[A-Z]{2})?)\s*[\]］]/g, ' ').replace(/ISBN[\d\s:：-]+/gi, ' ').replace(/(\d)\s*[+＋]\s*\d+(?:\s*[-–]\s*\d+)?/g, '$1');
+  s = s.replace(/[,，]?\s*\d{4}\s*[年\-\/.]\s*\d{1,2}\s*[月\-\/.]\s*\d{1,2}\s*日?\s*(?:最后)?(?:访问|浏览|查阅|检索)/g, ' ').replace(/(?:最后)?访问(?:日期|时间)?[:：]?\s*\d{4}\s*[年\-\/.]\s*\d{1,2}\s*[月\-\/.]\s*\d{1,2}\s*日?/g, ' ');
+  s = X.dropDoi(s).replace(/https?:\/\/[^\s，。；、）)》”]+/g, ' ').replace(/[\[［]\s*(?:\d{4}-\d{1,2}-\d{1,2}|[A-Z]{1,2}(?:\/[A-Z]{2})?)\s*[\]］]/g, ' ').replace(/ISBN[\d\s:：-]+/gi, ' ').replace(/(\d)\s*[+＋]\s*\d+(?:\s*[-–]\s*\d+)?/g, '$1');
+  return s;
+}
+function lostIn(raw, type, data, notes) {
+  const s = bareText(raw);
   let out = ''; try { out = U.toPlain(T.formatCitation(type, data, T.DEFAULT_OPTS).text); } catch (e) { /* 只看字段 */ }
-  const hay = out + ' ' + Object.values(data || {}).filter(v => typeof v === 'string').join(' '), ns = t => (t.normalize('NFKC').match(/\d+/g) || []).map(Number), have = new Set(ns(hay));
+  const hay = (notes || []).join(' ') + ' ' + out + ' ' + Object.values(data || {}).filter(v => typeof v === 'string').join(' '), ns = t => (t.normalize('NFKC').match(/\d+/g) || []).map(Number), have = new Set(ns(hay));
   // 整段没有写进去的文字（连续 5 个以上汉字，多为说明文字）
   const nz = t => t.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, ''), A = nz(s), B = nz(hay), frags = [];
   for (let i = 0; i + 1 < A.length;) { if (B.includes(A.slice(i, i + 2))) { i++; continue; } let j = i; while (j + 1 < A.length && !B.includes(A.slice(j, j + 2))) j++; const f = A.slice(i + (i ? 1 : 0), j + (j + 1 >= A.length ? 1 : 0)); if ((f.match(/[一-鿿]/g) || []).length >= 5 && !/访问|\d{4}年\d+月|^[\d年月日载于見见参阅详]+$|通讯作者|学位论文/.test(f)) frags.push(f); i = j + 1; }
@@ -353,5 +360,5 @@ function normalizeAI(obj) {
   return { type: obj.type, data: d, conf: 'high', via: 'AI 处理', notes: pageNotes.concat((obj.notes || []).map(String).filter(Boolean)) };
 }
 
-Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, checkAI, lostIn, typeCatalog });
+Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, checkAI, lostIn, bareText, FREE_TEXT, typeCatalog });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

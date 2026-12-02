@@ -79,7 +79,7 @@ function parseDate(s) {
   else if ((m = s.match(/^(\d{4})\s*年?$/))) r = { y: +m[1], m: null, d: null };
   else if ((m = s.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})$/))) r = { y: +m[3], m: +m[2], d: +m[1] };
   else if ((m = s.match(/^(\d{1,2})\s+([A-Za-zéû]+)\.?,?\s+(\d{4})$/)) && monthFromName(m[2])) r = { y: +m[3], m: monthFromName(m[2]), d: +m[1] };
-  else if ((m = s.match(/^([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/)) && monthFromName(m[1])) r = { y: +m[3], m: monthFromName(m[1]), d: +m[2] };
+  else if ((m = s.match(/^([A-Za-z]+)\.?\s*(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/)) && monthFromName(m[1])) r = { y: +m[3], m: monthFromName(m[1]), d: +m[2] };
   else if ((m = s.match(/^([A-Za-z]+)\.?,?\s+(\d{4})$/)) && monthFromName(m[1])) r = { y: +m[2], m: monthFromName(m[1]), d: null };
   else if ((m = s.match(/^([〇○零一二三四五六七八九]{4})\s*年\s*([一二三四五六七八九十]+)\s*月\s*(?:([一二三四五六七八九十]+)\s*日)?$/))) r = { y: cnToInt(m[1]), m: cnToInt(m[2]), d: m[3] ? cnToInt(m[3]) : null };
   if (!r) return null;
@@ -123,7 +123,7 @@ function yearOf(s) { const m = String(s || '').match(/(1[0-9]{3}|20[0-9]{2})/); 
 const C_PREV = '[\\u3400-\\u9fff\\uf900-\\ufaff》」』”’）〉]';
 const C_NEXT = '[\\u3400-\\u9fff\\uf900-\\ufaff《「『“‘（〈]';
 const RE_HALF_PUNCT = new RegExp('(?<=' + C_PREV + ')\\s*([,:;?!])\\s*|\\s*([,:;?!])\\s*(?=' + C_NEXT + ')', 'g');
-const RE_DASH = new RegExp('(?<=' + C_PREV + ')\\s*(?:——|—|--|－－|―|─|――)\\s*(?=' + C_NEXT + ')', 'g');
+const RE_DASH = new RegExp('(?<=' + C_PREV + ')\\s*(?:——|—|--|－－|──|―|─|――)\\s*(?=' + C_NEXT + ')', 'g');
 const RE_DOT = /(?<=[㐀-鿿])\s*[•・‧∙⋅·.．]\s*(?=[㐀-鿿])/g;
 const HALF_MAP = { ',': '，', ':': '：', ';': '；', '?': '？', '!': '！' };
 function cnText(s) {
@@ -137,6 +137,7 @@ function cnText(s) {
     return '（' + inner + '）';
   });
   s = s.replace(RE_HALF_PUNCT, (m, a, b) => HALF_MAP[a || b]);
+  s = s.replace(/<([^<>《》]{2,60})>/g, (m, t) => (hasCJK(t) ? '〈' + t + '〉' : m));   // 用小于号、大于号代替的书名号
   s = s.replace(RE_DASH, '——');
   s = s.replace(RE_DOT, '·');
   s = s.replace(/(?<=[一-鿿])\s*[•・‧∙⋅.．]\s*(?=[A-Z][.·•・])/g, '·');   // 理查德.J.皮尔斯 → 理查德·J.皮尔斯
@@ -157,7 +158,14 @@ function stripBook(s) {
   if (s && close.includes(s[s.length - 1])) { let d = 0; for (const ch of s) { if (open.includes(ch)) d++; else if (close.includes(ch)) d--; } if (d < 0) s = s.slice(0, -1).trim(); }
   return s;
 }
-function stripQuote(s) { return clean(s).replace(/^[“"「『']\s*/, '').replace(/\s*[”"」』']$/, ''); }
+/** 去掉包住整个文字的引号；只包住一部分的不动 */
+function stripQuote(s) {
+  const t = clean(s), pair = { '“': '”', '"': '"', '「': '」', '『': '』', "'": "'", '‘': '’' }, c = pair[t[0]];
+  if (c && t.endsWith(c) && t.length > 2 && !t.slice(1, -1).includes(t[0]) && !t.slice(1, -1).includes(c)) return t.slice(1, -1).trim();
+  if (c && !t.slice(1).includes(c)) return t.slice(1).trim();
+  const o = Object.keys(pair).find(k => t.endsWith(pair[k]) && !t.slice(0, -1).includes(k));
+  return o && !/[A-Za-z]'$|[A-Za-z]’$/.test(t) ? t.slice(0, -1).trim() : t;
+}
 /** 文献名称（第37条）：内层书名号改单书名号；主标题问号后不用冒号 */
 function cnTitle(t) {
   t = cnText(stripBook(t));
@@ -275,7 +283,7 @@ const JOURNAL_ABBR = {
   'U. Pa. J. Int\'l L.': 'University of Pennsylvania Journal of International Law', 'U. Pa. J. Bus. L.': 'University of Pennsylvania Journal of Business Law',
   'Bus. Law.': 'Business Lawyer', 'Del. J. Corp. L.': 'Delaware Journal of Corporate Law', 'J. Corp. L.': 'Journal of Corporation Law',
   'Transactions: Tenn. J. Bus. L.': 'Transactions: Tennessee Journal of Business Law', 'Colum. Bus. L. Rev.': 'Columbia Business Law Review',
-  'Fordham L. Rev.': 'Fordham Law Review',
+  'Fordham L. Rev.': 'Fordham Law Review', 'Pace Int\'l L. Rev.': 'Pace International Law Review',
 };
 const ABBR_TOKENS = {
   'L.': 'Law', 'Rev.': 'Review', 'J.': 'Journal', "Int'l": 'International', 'Comp.': 'Comparative', 'U.': 'University', 'Am.': 'American',
@@ -290,10 +298,13 @@ const ABBR_TOKENS = {
 };
 function expandJournal(j, ctx) {
   const s = clean(j); if (!s) return s;
-  const key = s.replace(/\s+/g, ' ');
+  const key = s.replace(/[’‘]/g, "'").replace(/\s+/g, ' '), bare = x => x.replace(/[.\s]/g, '').toLowerCase();
   if (JOURNAL_ABBR[key]) { ctx && ctx.info(`期刊名缩写“${key}”已展开为全称`, '第97条'); return JOURNAL_ABBR[key]; }
   const compact = key.replace(/\s/g, '');
   for (const k in JOURNAL_ABBR) if (k.replace(/\s/g, '') === compact) { ctx && ctx.info(`期刊名缩写“${key}”已展开为全称`, '第97条'); return JOURNAL_ABBR[k]; }
+  for (const k in JOURNAL_ABBR) if (bare(k) === bare(key)) { ctx && ctx.info(`期刊名缩写“${key}”已展开为全称`, '第97条'); return JOURNAL_ABBR[k]; }
+  // 不加点的缩写：Pace Int'l L Rev
+  { const tk = key.split(' '), ab = t => ABBR_TOKENS[t] || ABBR_TOKENS[t + '.']; if (/(?:^|\s)L (?:Rev|J|Q)\.?$/.test(key) && !/\./.test(key)) { const out = tk.map(t => (t.length <= 5 && ab(t)) || t).join(' '); ctx && ctx.warn(`期刊名“${key}”疑为缩写，已推测展开为“${out}”，请核对`, '第97条'); return out; } }
   const toks = key.replace(/([A-Za-z])\.([A-Z])/g, '$1. $2').split(' ');
   if (toks.filter(t => /\.$/.test(t) && t.length <= 6).length >= 2) {
     const out = toks.map(t => ABBR_TOKENS[t] || t).join(' ').replace(/^(\w+) & /, '$1 and ');

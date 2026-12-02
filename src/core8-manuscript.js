@@ -98,7 +98,7 @@ function missing(p) {
 /** 看起来像文献引注（而非说明性文字） */
 function looksCited(t) {
   if (root.CiteParse.isProse(t)) return false;
-  return /《|〈|“[^”]{2,}”\s*[，,]\s*载|载于?《|\bv\.\s|https?:\/\/|出版社|\b(19|20)\d{2}\b.*\d+\s*\(|Law Review|L\.\s?Rev|Journal/i.test(t);
+  return root.CiteParse.citeEvidence(t) >= 2;
 }
 /** 从无法识别的引注中取出作者与标题，供联网查找 */
 function guessTitle(raw) {

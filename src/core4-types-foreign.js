@@ -24,7 +24,7 @@ function enAuthors(d, ctx, lang, key = 'authors', roleKey = 'role') {
   return names;
 }
 function enTitle(t, ctx) {
-  const s = clean(t).replace(/^[“"*_]+|[”"*_]+$/g, '');
+  const s = U.stripQuote(clean(t).replace(/^[*_]+|[*_]+$/g, ''));
   if (!s) return '';
   if (ctx.opts.titleCase === false) return s;
   const tc = titleCase(s);
@@ -55,6 +55,7 @@ function finishLatin(body, d, lang, ctx) {
   const lead = leadFor(d.lead, lang);
   if (lead) s = lead + ' ' + s;
   const intro = clean(d.intro); if (intro) s = intro + (/[A-Za-z.,)]$/.test(intro) ? ' ' : '') + s;
+  if (lang === 'en' && clean(d.also)) s += ', also see ' + clean(d.also).replace(/^also see\s*/i, '').replace(/(https?:\/\/\S+)$/, u => T.cleanUrl(u));
   const from = stripEnd(clean(d.transfer)).replace(/^(?:转引自|zitiert nach)\s*/i, '');
   if (from) {   // 第8条“转引自”；德文用 zitiert nach
     const comma = T.fromSep(d, ctx) === '，';
@@ -76,7 +77,7 @@ def('en_book', {
     '第107条：页码前加p.，复数也用p.，不用pp.；可用Chap.、para.标注。', '第96条：人名“名从主人”，不写成“Alford, William P.”。'],
   fields: withCommon('en', [F.authors('Authors 作者', '如：William P. Alford；多人用 & 或分号分隔'), f('role', '编者标记', { kind: 'select', w: 'third', opts: [['', '（原创）'], ['ed.', 'ed./eds.'], ['chief ed.', 'chief ed.']] }),
     F.title('Title 书名'), f('edition', '版次', { w: 'third', ph: '如 9 / 2nd' }), f('translators', '译者', { ph: '如：William Rehg' }),
-    f('publisher', '出版社', { ph: '如：Stanford University Press' }), F.year(), F.page('页码/章节', '如 98-100 / Chap. 14 “The police”'), f('also', '又见（网络版等）', { w: 'full', ph: '如：Online Library of Liberty, http://…', adv: true })]),
+    f('publisher', '出版社', { ph: '如：Stanford University Press' }), F.year(), F.page('页码/章节', '如 98-100 / Chap. 14 “The police”')]),
   example: { authors: 'William P. Alford', title: 'To Steal a Book Is an Elegant Offense: Intellectual Property Law in Chinese Civilization', publisher: 'Stanford University Press', year: '1995', page: '98-99' },
   format(d, ctx) {
     const a = enAuthors(d, ctx, 'en');
@@ -90,7 +91,6 @@ def('en_book', {
     if (!y) ctx.warn('缺少出版年份', '第104条');
     s += [pub, y].filter(Boolean).map(x => ', ' + x).join('');
     const pg = pagesEN(d.page); if (pg) s += ', ' + pg;
-    if (clean(d.also)) s += ', also see ' + clean(d.also).replace(/^also see\s*/i, '');
     if (/\bpp\./.test(d.page || '')) ctx.info('页码为复数也用p.，不用pp.', '第107条');
     return s;
   },
@@ -173,8 +173,9 @@ def('en_web', {
     let s = (a ? a + ', ' : '') + (t ? (a ? ital(t) : t) : '');
     if (clean(d.site)) s += (s ? ', ' : '') + clean(d.site) + (clean(d.date) ? ' (' + enDate(d.date) + ')' : '');
     else if (clean(d.date)) s += ' (' + enDate(d.date) + ')';
-    if (clean(d.url)) s += ', ' + T.cleanUrl(d.url);
-    if (clean(d.access)) s += ', visited on ' + enDate(d.access);
+    if (clean(d.url)) s += (s ? ', ' : '') + T.cleanUrl(d.url);
+    if (clean(d.access)) s += ', visited on ' + enDate(clean(d.access).replace(/\s*(?:最后)?访问$/, ''));
+    if (clean(d.date) && clean(d.access)) ctx.info('已有上传日期，一般不要求注明访问日期', '第100条');
     if (!clean(d.date) && !clean(d.access)) ctx.warn('没有上传日期的，应标明访问日期（visited on）', '第100条');
     return s;
   },
@@ -303,12 +304,12 @@ def('fr_article', {
 def('fr_case', {
   label: '法国法院案例', group: G_OT, lang: 'fr', cat: 'case',
   rules: ['第120条：写明法院、审判庭、日期、案件名称和案件号；法院可缩写（CE、Cass.、CA），审判庭缩写（ass. plén.、ch. mixte、1re civ.、com.、soc.、crim.）。'],
-  fields: withCommon('fr', [f('court', '法院', { w: 'third', ph: '如 CE / Cass.' }), f('chamber', '审判庭', { w: 'third', ph: '如 crim.' }), f('date', '日期', { w: 'third' }), f('name', '案件名称', { ph: '可留空' }), f('no', '案件号', { w: 'third', ph: '如 13-86.267 / req. n° 279045' })]),
+  fields: withCommon('fr', [f('court', '法院', { w: 'third', ph: '如 CE / Cass.' }), f('chamber', '审判庭', { w: 'third', ph: '如 crim.' }), f('date', '日期', { w: 'third' }), f('name', '案件名称', { ph: '可留空' }), f('no', '案件号', { w: 'third', ph: '如 13-86.267 / req. n° 279045' }), F.url()]),
   example: { court: 'Cass.', chamber: 'crim.', date: '2015-07-08', no: '13-86.267' },
   format(d, ctx) {
-    const head = clean(d.court) + (clean(d.chamber) ? ' ' + clean(d.chamber) : '');
+    const head = clean(d.court) + (clean(d.chamber) ? (/^Cour d/.test(clean(d.court)) || /^(?:CJUE|CEDH|CIJ)$/.test(clean(d.court)) ? ', ' : ' ') + clean(d.chamber) : '');
     let no = clean(d.no); if (no && !/n°/.test(no)) no = 'n° ' + no;
-    return [head, clean(d.date) ? frDate(d.date) : '', clean(d.name), no].filter(Boolean).join(', ');
+    return [head, clean(d.date) ? frDate(d.date) : '', clean(d.name), no, clean(d.url) ? T.cleanUrl(d.url) : ''].filter(Boolean).join(', ');
   },
 });
 

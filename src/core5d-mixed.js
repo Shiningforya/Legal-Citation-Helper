@@ -8,7 +8,7 @@
 (function (root) {
 'use strict';
 const U = root.CiteUtil, X = root.CiteParse, T = root.CiteTypes;
-const { hasCJK } = U;
+const { hasCJK, clean } = U;
 const OPEN = '《〈（(“「『［[【〔{', CLOSE = '》〉）)”」』］]】〕}';
 const norm = s => String(s || '').normalize('NFKC').replace(/[\s\p{P}\p{S}\u0001-\u0006]/gu, '').toLowerCase();
 
@@ -30,10 +30,13 @@ const PROSE_IN = /转引|关于|认为|参见|详见|讨论|问题|批评|观点
 function saneCite(r, raw) {
   if (!r || !T.TYPES[r.type]) return false;
   if (raw) {   // 结果丢掉了原文中的不少内容，说明识别得不完整
-    const s = X.dropDoi(X.stripRemarks(X.stripLead(X.stripNumber(raw).body).body).s).replace(/https?:\/\/\S+/g, '');
+    const s = X.stripLead(clean(X.bareText(raw))).body;
     let out = ''; try { out = U.toPlain(T.formatCitation(r.type, r.data, T.DEFAULT_OPTS).text); } catch (e) { return false; }
     if (hasCJK(s) && coverage(s, out) < 0.6) return false;
+    if (T.TYPES[r.type].lang === 'zh' && hasCJK(s) && X.lostIn && !X.FREE_TEXT.test(raw)) { const l = X.lostIn(raw, r.type, r.data, r.notes); if (l.frags.length || l.nums.length) return false; }   // 漏掉数字或整段文字的不采用
   }
+  if (X.fieldsSane && !X.fieldsSane(r.type, r.data)) return false;
+  if (raw && X.lostLatin && !hasCJK(raw) && T.TYPES[r.type].lang !== 'zh') { const l = X.lostLatin(raw, r.type, r.data, r.notes); if (l.words.length >= 2 || l.nums.length) return false; }
   const a = String((r.data || {}).authors || '');
   return !(hasCJK(a) && (PROSE_IN.test(a) || a.split(/[、,，]/).some(x => x.replace(/[［\[〔(（].*?[］\]〕)）]/g, '').length > 24)));
 }
@@ -43,6 +46,7 @@ function parseCite(src) {
   // 中文：没有书名号、引号、文献类型标识、网址或案号的，不当作引注（避免把说明文字认成引注）
   if (hasCJK(s) && !/[《〈「『]|https?:|[\[［](?:J|M|N|D|C|R|EB|Z|S)\b|\d\s*号/.test(s)) return null;
   let r = null; try { r = X.parseAny(s); } catch (e) { r = null; }
+  if (r && r.type === 'cn_judgment' && r.conf === 'low' && r.data.caseNo && !r.data.court && !r.data.source) r = Object.assign({}, r, { conf: 'mid' });
   if (!r || r.conf === 'low' || !saneCite(r, s)) return null;
   const d = r.data || {};
   if (!(d.title || d.name || d.caseName || d.caseNo || d.work || d.url || d.abbr || d.article)) return null;
@@ -54,6 +58,7 @@ const TOKEN = /转引自|转引于|参见|详见|另见|又见|参阅|参看|见
 /** 一句话：整句是引注；或“引导语 + 引注” */
 function splitSentence(s) {
   if (parseCite(s)) return [{ kind: 'cite', pre: '', src: s }];
+  const cs = X.splitCases && X.splitCases(s); if (cs && cs.every(g => g.kind === 'text' || g.court || parseCite(g.src))) return cs;
   let m; TOKEN.lastIndex = 0;
   while ((m = TOKEN.exec(s))) {
     const i = m.index, tok = m[0], before = s.slice(0, i);
@@ -63,6 +68,7 @@ function splitSentence(s) {
     const isFrom = /^转引/.test(tok), keep = isFrom || (!!before.trim() && hasCJK(before) && hasCJK(tok)) || /还有|另有|有$|如$|^类似|^相反/.test(tok);   // 中文引导语中的“参见”照原文保留
     const tail = s.slice(i + (keep ? tok.length : 0)).replace(/^[\s：:，,]+/, '');
     const body = /^See,/.test(tail) ? tail.replace(/^See,\s*/, 'See ') : tail;
+    if (/^https?:/.test(body) && before.replace(/[，,\s]/g, '')) continue;   // “……，参见网址”不拆成说明与裸网址
     if (!parseCite(body)) continue;
     const pre = before + (keep ? tok : '');
     if (isFrom && before.replace(/[，,\s]+$/, '') && parseCite(before.replace(/[，,\s]+$/, ''))) return [{ kind: 'cite', pre: '', src: before.replace(/[，,\s]+$/, ''), open: true }, { kind: 'cite', pre: '，' + tok, src: tail }];
@@ -101,6 +107,27 @@ function isProse(t) {
   return hasCJK(s) && s.replace(/《[^》]*》/g, '').length >= 14 && (s.match(/[的是在了为而但否则如即其该此应可与或]/g) || []).length >= 3
     && !/出版社|书局|印书馆|[载載]于?[《〈]|第\s*[\d一二三四五六七八九十百]+\s*[页期卷版辑]|(?:19|20)\d{2}\s*年|https?:|[：:]\s*[《〈]|\bv\.|\bVol\b|\bpp?\.\s*\d|\(\d{4}\)/.test(s);
 }
+/** 文字中有多少种引注要素（不依赖具体的出版社、期刊、网站名称）；两种以上的看作引注 */
+const P_NAME = "(?:\\p{Lu}[\\p{L}'’\\-]*\\.?)", P_FULL = P_NAME + '(?:[ ]+(?:van|von|de|der|den|di|la|du|el|bin|' + P_NAME + ')){1,4}';
+function citeEvidence(text) {
+  const t = String(text || '').trim(), has = re => re.test(t);
+  if (!t) return 0;
+  let n = 0;
+  if (has(/https?:\/\/|\bdoi\s*[:：]\s*10\./i)) n += 2;                                                                       // 网址、DOI
+  if (has(/[（(〔\[]\s*\d{4}\s*[）)〕\]]\s*[一-鿿][一-鿿\d]{0,20}?第?\s*\d+\s*号/)) n += 2;                                        // 案号、文号
+  if (has(/[\[［](?:J|M|N|D|C|R|S|Z|P|EB)(?:\/OL)?[\]］]/)) n += 2;                                                            // 文献类型标识
+  if (has(/《|〈|『|「/)) n += hasCJK(t) ? 2 : 1;                                                                               // 书名号
+  if (has(/“[^”]{2,}”\s*[，,]?\s*载|载于?《/)) n += 2;
+  if (has(/第\s*[\d一二三四五六七八九十]+\s*[期卷辑]|[Vv]ol\.?\s*\d|\b\d{1,4}\s*\(\d{1,3}(?:[-–\/]\d+)?\)|\d+巻|\d+号|\bBand\s+[IVXLC\d]+|\bBd\.\s*[IVXLC\d]/)) n++;          // 卷期
+  if (has(/第\s*\d+(?:[\d\-、–—]*)\s*页|\bpp?\.\s*\d|\bS\.\s*\d|\bRn\.\s*\d|\d+\s*頁|\bat\s+\d+\b|,\s*\d+\s*[-–]\s*\d+\s*\.?$/)) n++;                                  // 页码
+  if (has(/(?:15|16|17|18|19|20)\d{2}\s*年|[(,，]\s*(?:[^()]{0,40}\s)?(?:1[5-9]|20)\d{2}\s*\)?(?=[\s,，.。;；)]|$)/)) n++;                                       // 年份
+  if (has(/出版社|书局|印书馆|出版公司/) || has(/\b(?:\d+(?:st|nd|rd|th|d)|rev\.)\s+ed(?:n|ition)?\b|\d\.\s*Aufl\.|\d\s*e\s+éd\./i)) n++;                                   // 出版、版次
+  if (has(/,\s+in:?\s+(?=\p{Lu})/u) || has(/\s(?:v|c|vs)\.\s+\p{Lu}/u)) n++;                                                  // 载于、诉
+  if (has(new RegExp('^(?:See\\s+|Vgl\\.\\s+)?' + P_FULL + '(?:\\s*(?:,|&|and|et|und|/)\\s*' + P_FULL + ')*\\s*(?:\\((?:eds?|Hrsg|dir)\\.?\\))?\\s*[,:]\\s', 'u')) || has(/^[^，。：:]{2,30}[：:]\s*《/)) n++;   // 开头是人名
+  if (has(/Law Review|L\.\s?Rev|\bJournal\b|Law Quarterly/i)) n++;
+  if (has(/^(?:§§?|Art\.|art\.)\s*\d|^(?:Loi|Décret|Arrêté|Ord\.|L\.|D\.P\.R\.|D\.Lgs\.)\s|\b(?:ICJ|ICSID|WTO|ECJ|CEDH|CJUE)\b|\bSI \d{4}\/|\bn°\s?\d|,\s*n\.\s*\d|\bNo\.\s?\d|\(E[UC]\)\s*\d|\[\d{4}\]\s*[A-Z]|\b(?:Act|Rules|Order|Regulations?) \d{4}\b|\bart\.\s*[\dA-Z]|№\s*\d|\bст\.\s*\d|裁判所|判決/)) n += 2;   // 各国法律、案例的写法
+  return n;
+}
 /** 结果保留了原文多少内容（按相邻两字的覆盖率） */
 function coverage(raw, out) {
   const a = norm(raw), b = norm(out);
@@ -138,5 +165,5 @@ function singleMixed(raw) {
   if (segs.filter(g => g.kind === 'cite').length > 1) return { many: true };
   return { src: segs[k].src, intro: tidyText(segs.slice(0, k).map(g => g.text).join('') + (segs[k].pre || '')), note: tidyText(segs.slice(k + 1).map(g => g.text).join('')) };
 }
-Object.assign(X, { tidyText, singleMixed, segmentNote, looksMixed, isProse, saneCite, parseCite, coverage, checkSegments, sentences });
+Object.assign(X, { tidyText, singleMixed, segmentNote, looksMixed, isProse, saneCite, citeEvidence, parseCite, coverage, checkSegments, sentences });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

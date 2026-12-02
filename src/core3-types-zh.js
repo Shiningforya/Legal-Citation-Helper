@@ -35,7 +35,7 @@ const F = {
   intro: () => f('intro', '前置说明', { w: 'full', ph: '置于引注之前的说明，如：对前述观点的批评，', adv: true }),
   transfer: () => f('transfer', '转引自', { w: 'full', ph: '无法查阅原文献时，填写二手文献的完整信息（第8条）', adv: true }),
 };
-const withCommon = (lang, fields) => [F.lead(lang), ...fields, F.transfer(), F.transferSep(), F.intro(), F.note()];
+const withCommon = (lang, fields) => [F.lead(lang), ...fields, F.transfer(), F.transferSep(), F.intro(), F.note(), ...(lang === 'en' ? [f('also', '网络版（also see）', { w: 'full', ph: '读者不易查找的纸质文献，可同时提供链接', adv: true })] : [])];
 
 /* ---------- 共用片段 ---------- */
 function cnAuthors(d, ctx, key = 'authors', roleKey = 'role') {
@@ -137,7 +137,7 @@ def('cn_book', {
   format(d, ctx) {
     const a = cnAuthors(d, ctx);
     let t = cnTitle(d.title);
-    const em = t.match(/^(.+?)（(第[\d一二三四五六七八九十]+版|修订版|增订版|重排版)）$/);
+    const em = t.match(/^(.+?)（(第[\d一二三四五六七八九十]+版|修订版|增订版|重排版)）$/) || t.match(/^(.+?)\s*：\s*(第[\d一二三四五六七八九十]+版|修订版|增订版|重排版)$/);
     if (em) { t = em[1]; if (!clean(d.edition)) d.edition = em[2]; ctx.info('版次不属于书名，已移至书名号之后括注', '第26、40条'); }
     if (!t) ctx.err('缺少书名', '第37条');
     let s = (a ? a + '：' : '') + '《' + t + '》';
@@ -198,7 +198,7 @@ def('cn_chapter', {
   fields: withCommon('zh', [F.authors(), F.title('文章标题'), F.translators(),
     f('editors', '文集编者', { ph: '如：梁慧星' }), f('edRole', '编者著作方式', { kind: 'combo', w: 'third', opts: ['主编', '编', '编著', '编译', ''] }),
     f('book', '文集名称', { w: 'full', ph: '如：民商法论丛' }), f('edition', '版次', { w: 'third', ph: '如 2' }), f('volume', '卷/辑', { w: 'third', ph: '如 第1卷' }),
-    f('jikan', '集刊（卷辑不加括号）', { kind: 'check', w: 'third' }), F.publisher(), F.year(), F.page()]),
+    f('bookTrans', '文集译者', { w: 'third', ph: '整本文集的译者', adv: true }), f('jikan', '集刊（卷辑不加括号）', { kind: 'check', w: 'third' }), F.publisher(), F.year(), F.page()]),
   example: { authors: '王保树', title: '股份有限公司机关构造中的董事和董事会', editors: '梁慧星', edRole: '主编', book: '民商法论丛', volume: '第1卷', jikan: true, publisher: '法律出版社', year: '1994', page: '110' },
   format(d, ctx) {
     const a = cnAuthors(d, ctx);
@@ -215,6 +215,7 @@ def('cn_chapter', {
     const ev = edCN(d.edition) + volCN(d.volume);
     U.volHint(d, ctx);
     if (ev) s += d.jikan ? ev : '（' + ev + '）';
+    if (clean(d.bookTrans)) s += '，' + P.fmtCNPeople(P.parseCNPeople(clean(d.bookTrans).replace(/\s*译$/, '')), null, { cnTruncate: false }) + '译';
     const pub = pubCN(d, ctx); if (pub) s += '，' + pub;
     const pg = pagesCN(d.page); if (pg) s += '，' + pg;
     return s;
@@ -372,7 +373,7 @@ def('cn_web', {
   format(d, ctx) {
     const a = cnAuthors(d, ctx);
     const t = cnTitle(d.title), site = cnText(d.site), dt = clean(d.date) ? cnDate(d.date) : '', url = cleanUrl(d.url);
-    const acc = clean(d.access) ? cnDate(d.access) + '访问' : '';
+    const acc = clean(d.access) ? cnDate(clean(d.access).replace(/\s*(?:最后)?(?:访问)?$/, '')) + '访问' : '';
     let s;
     if (!t && !a) {
       s = site || '';
@@ -534,7 +535,7 @@ def('cn_normdoc', {
     '第76条：较早期文件可进一步标明载体；官网发布的可标明链接。'],
   fields: withCommon('zh', [f('organ', '制定机关（名称中不含时填写）', { ph: '如：国务院发布的 / 商务部等九部委联合发布的' }), f('name', '文件名称', { w: 'full', ph: '如：最高人民法院关于适用《中华人民共和国行政诉讼法》的解释' }),
     f('docno', '文号', { w: 'third', ph: '如 法释[2018]1号' }), f('numStyle', '文号样式', { kind: 'select', w: 'third', opts: [['paren', '括注（ ）'], ['comma', '逗号分隔']] }),
-    f('date', '发布日期', { w: 'third' }), f('repealed', '已废止', { kind: 'check', w: 'third' }), f('alias', '以下简称', { w: 'third', adv: true }),
+    f('date', '发布日期', { w: 'third' }), f('dateStyle', '日期写法', { kind: 'select', w: 'third', adv: true, opts: [['', '……发布'], ['bare', '只写日期'], ['paren', '括注（ ）']] }), f('repealed', '已废止', { kind: 'check', w: 'third' }), f('alias', '以下简称', { w: 'third', adv: true }),
     f('section', '所引位置', { w: 'third', ph: '如：第100条 / 第四节第一小节' }), f('source', '出处/链接', { w: 'full', ph: '如：载……汇编 / https://www.gov.cn/…', adv: true })]),
   example: { name: '最高人民法院关于适用《中华人民共和国行政诉讼法》的解释', docno: '法释[2018]1号', section: '第一百条' },
   format(d, ctx) {
@@ -547,13 +548,13 @@ def('cn_normdoc', {
     if (clean(d.docno) && no !== clean(d.docno).replace(/\s+/g, '')) ctx.info('发文字号中的年份已统一为六角括号〔〕', '第74条');
     const extra = [d.repealed ? '已废止' : '', clean(d.alias) ? '以下简称《' + stripBook(d.alias) + '》' : ''].filter(Boolean);
     if ((d.numStyle || 'paren') === 'paren') {
-      const par = [no, ...extra].filter(Boolean).join('，');
+      const par = [no, d.dateStyle === 'paren' && clean(d.date) ? cnDate(d.date) : '', ...extra].filter(Boolean).join('，');
       if (par) s += '（' + par + '）';
     } else {
       if (no) s += '，' + no;
       if (extra.length) s += '（' + extra.join('，') + '）';
     }
-    if (clean(d.date)) s += '，' + cnDate(d.date) + '发布';
+    if (clean(d.date) && d.dateStyle !== 'paren') s += '，' + cnDate(d.date) + (d.dateStyle === 'bare' ? '' : '发布');
     if (!no && !clean(d.date)) ctx.warn('没有公布文号的，应标明发布日期', '第72条');
     if (clean(d.section)) { const sec = normArticle(d.section); s += (!no && !clean(d.date) && /^第[\d、]+条/.test(sec) && (d.numStyle || 'paren') === 'paren' && !extra.length ? '' : '，') + sec; }
     if (clean(d.source)) { const src = clean(d.source); s += '，' + (/^https?:/.test(src) ? cleanUrl(src) : stripEnd(cnText(src))); }
@@ -638,13 +639,14 @@ def('cn_undoc', {
   label: '联合国文件（中文）', group: '中文 · 法律与官方文件', lang: 'zh', cat: 'law',
   rules: ['第86条：标明文件名称、通过或发布机构、文件编号和时间；必要时提供联合国网页链接。', '第111条：中文是联合国工作语言，一般只需引用中文版本。'],
   fields: withCommon('zh', [F.title('文件名称'), f('organ', '机构与文件性质', { ph: '如：联合国大会决议 / 联合国秘书长报告' }), f('symbol', '文件编号', { w: 'third', ph: '如 A/47/277' }),
-    f('date', '日期', { w: 'third' }), f('action', '动作', { kind: 'combo', w: 'third', opts: ['通过', '发布', ''] }), F.url()]),
+    f('date', '日期', { w: 'third' }), f('action', '动作', { kind: 'combo', w: 'third', opts: ['通过', '发布', ''] }), f('loc', '所引位置/其他信息', { ph: '如：第184页 / 出售品编号E.81.IV.3' }), F.url()]),
   example: { title: '世界人权宣言', organ: '联合国大会决议', symbol: '217A(Ⅲ)', date: '1948-12-10', action: '通过' },
   format(d, ctx) {
     const parts = [];
     if (clean(d.title)) parts.push('《' + cnTitle(d.title) + '》');
     parts.push(cnText(d.organ), clean(d.symbol));
     if (clean(d.date)) parts.push(cnDate(d.date) + (d.action == null ? '' : clean(d.action)));
+    if (clean(d.loc)) parts.push(/^\d+(\s*[-–—]\s*\d+)?$/.test(clean(d.loc)) ? pagesCN(d.loc) : cnText(d.loc));
     if (clean(d.url)) parts.push(cleanUrl(d.url));
     if (!clean(d.symbol)) ctx.warn('应标明文件编号', '第86条');
     return parts.filter(Boolean).join('，');
@@ -698,7 +700,7 @@ def('cn_judgment', {
   format(d, ctx) {
     const n = caseName(d, ctx);
     const court = courtName(d.court, ctx);
-    const isCourt = /法院/.test(court);
+    const isCourt = /法院/.test(court) || (!court && /^[（(〔\[]\s*\d{4}\s*[）)〕\]]\s*(?:最高法|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼兵军]|[^号]{0,8}[民刑行执赔商知破海][初终再申监提]?|[^号]{0,10}字第)/.test(clean(d.caseNo)));
     const no = normCaseNo(d.caseNo, isCourt);
     if (clean(d.caseNo) && no !== clean(d.caseNo).replace(/\s+/g, '')) ctx.info(isCourt ? '案号年份已统一为圆括号（ ），并去除案件编号前多余的“0”' : '决定书文号年份已统一为六角括号〔〕', isCourt ? '第89条' : '第74、87条');
     const yy = (no.match(/^[（〔](\d{4})[）〕]/) || [])[1];

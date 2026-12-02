@@ -45,6 +45,7 @@ const circledToInt = c => { const x = c.charCodeAt(0); if (x >= 0x2460 && x <= 0
 
 function stripNumber(s) {
   s = clean(s); let m, num = null;
+  if (/^[\[［〔【(（]\s*(?:19|20)\d{2}\s*[\]］〕】)）]/.test(s)) return { num: null, body: s };   // 括号中的年份，不是注释编号
   if ((m = s.match(/^(?:注\s*)?[\[［〔【(（]\s*(\d{1,4})\s*[\]］〕】)）]\s*/)) || (m = s.match(/^(\d{1,4})\s*[.．、:：)）]\s*(?=\S)(?!\d)/))) { num = +m[1]; s = s.slice(m[0].length); }
   else if ((m = s.match(/^([①-⑳㉑-㉟㊱-㊿])\s*/))) { num = circledToInt(m[1]); s = s.slice(m[0].length); }
   else if ((m = s.match(/^\*\s*/))) s = s.slice(m[0].length);
@@ -83,7 +84,7 @@ function parseLaw(s) {
   if (bare && (!b || b.start > 0)) { b = { start: 0, end: bare[1].length, inner: bare[1] }; }
   if (b) {
     pre = main.slice(0, b.start).trim(); name = b.inner.trim(); rest = main.slice(b.end).trim();
-    if (/[：:.．。,，、]$/.test(pre) || /载|，/.test(pre) || pre.length > 40) return null;
+    if (/[：:.．。,，、]$/.test(pre) || /载|，/.test(pre) || pre.length > 40 || /^(?:在|对|对于|依|依据|根据|按照|关于|自|从|由|以|与|和)$/.test(pre)) return null;
     if (/^论|研究$|问题$|方法$|之道$|探析$|初探$|刍议$/.test(name)) return null;   // 论文题名而非法律文件
   } else {
     const m = main.match(/^(中华人民共和国)?([一-鿿（）]{1,30}?(?:法典|法|条例))\s*(第[零一二两三四五六七八九十百千\d]+条.*)$/);
@@ -117,17 +118,20 @@ function parseLaw(s) {
     else if (/^已?(废止|失效)$/.test(x)) d.repealed = true;
     else if ((m = x.match(/^以下简称(.+)$/))) d.alias = stripBook(m[1]);
     else if (/^\d{4}年?(修订|修正|修改)?$/.test(x)) d.version = x;
-    else if (/^\d{4}年\d{1,2}月\d{1,2}日$/.test(x)) d.date = x;
+    else if (/^\d{4}年\d{1,2}月\d{1,2}日$/.test(x)) { d.date = x; d.dateStyle = 'paren'; }
     else notes.push('（' + x + '）');
   }
-  if ((m = rest.match(/^(第[^，,。]*?(?:条|款|项|目)(?:之[一二三四五六七八九十]+)?(?:[、和及]第?[^，,。]*?(?:条|款|项|目))*)/))) { d.article = m[1]; rest = rest.slice(m[0].length).trim(); }
+  if ((m = rest.match(/^((?:第[^，,。：:“]*?(?:条|款|项|目|句)(?:之[一二三四五六七八九十]+)?)+(?:[、和及]第?[^，,。：:“]*?(?:条|款|项|目))*)/))) { d.article = m[1]; rest = rest.slice(m[0].length).trim(); }
+  if (rest && !/^[，,（(]/.test(rest)) return null;   // 后面紧接叙述文字的，是说明而不是引注
+  let carrier = '';   // 载××编：《……》，出版社（第76条）
+  if ((m = rest.match(/[，,]\s*(载.+)$/))) { carrier = m[1]; rest = rest.slice(0, m.index); }
   const segs = splitTop(rest.replace(/^[，,]\s*/, ''), '，,');
   const tail = [];
   for (const g of segs) {
     if (!docno && (WENHAO_RE.test(g) || /^〔\d{2,4}〕/.test(g))) { docno = g; continue; }
     if (/^https?:\/\//.test(g)) { d.url = g; continue; }
     if (/^第.+?(条|款|项|节|小节|部分|点)$/.test(g)) { d.section = g; continue; }
-    if ((m = g.match(/^(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-\d{1,2})\s*(发布|印发|公布)?$/))) { d.date = m[1]; continue; }
+    if ((m = g.match(/^(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-\d{1,2})\s*(发布|印发|公布)?$/))) { d.date = m[1]; if (!m[2] && /^\d{4}年/.test(g)) d.dateStyle = 'bare'; continue; }
     tail.push(g);
   }
   // 决定、决议：会议通过
@@ -140,13 +144,15 @@ function parseLaw(s) {
     type = 'cn_normdoc';
     Object.assign(d, { organ: pre, name, docno, numStyle: parenInfo.length && docno && parenInfo.includes(docno) ? 'paren' : (docno ? 'comma' : 'paren') });
     if (d.url) { d.source = d.url; delete d.url; }
+    if (carrier) d.source = [carrier, d.source].filter(Boolean).join('，');
     if (tailStr) notes.push(tailStr);
     if (d.article) { d.section = d.article; delete d.article; }
     if (d.version) { notes.push(d.version); delete d.version; }
   } else {
     type = 'cn_law';
     Object.assign(d, { organ: pre, name });
-    if (tailStr) d.info = tailStr;
+    delete d.dateStyle;
+    if (tailStr || carrier) d.info = [tailStr, carrier].filter(Boolean).join('，');
     if (d.date) { d.info = [d.date + '发布', d.info].filter(Boolean).join('，'); delete d.date; }
     if (d.url) { d.info = [d.info, d.url].filter(Boolean).join('，'); delete d.url; }
     if (d.section) { d.article = (d.article || '') + d.section; delete d.section; }
@@ -158,6 +164,7 @@ function parseLaw(s) {
 /* ---------- 司法案例识别 ---------- */
 const CASENO_RE = /[（(\[【〔［]\s*(\d{4})\s*[）)\]】〕］]\s*[一-鿿][一-鿿\d]{0,20}?\s*第?\s*\d+\s*号/;
 const ADMNO_RE = /[一-鿿]\s*[〔\[［【(（]\s*(\d{4})\s*[〕\]］】)）]\s*第?\s*\d+\s*号(?=[一-鿿]{0,8}(决定书|裁决书))/;
+const CONN = /^(?:此外|另外|同时|而且|并且|再如|又如|例如|比如|其中|另|还有)[，,]?\s*(?=[一-鿿]{2,30}法院)/;
 const DOCTYPE_RE = /^([一-鿿]{0,10}?(?:判决书|裁定书|调解书|决定书|裁决书|通知书|支付令))/;
 function parseCase(s) {
   const [main, note] = splitNote(stripEnd(s));
@@ -176,6 +183,8 @@ function parseCase(s) {
   const dm = after.match(DOCTYPE_RE);
   const docType = dm ? dm[1] : '';
   const rest = after.slice(docType.length);
+  // 一句中还有别的案号或评论，或法院前有“此外”等连接词：由 splitCases 切分
+  if (/^[、和及与]/.test(rest) || CASENO_RE.test(rest) || /(也|均|亦|都)?(?:持|采|采取|采用)(?:了)?(?:同样|相同|类似|相反)|(?:认为|指出|主张|观点)/.test(rest) || CONN.test(before)) return null;
   const bparts = splitTop(before, '，,');
   let court = bparts.pop() || '', caseName = bparts.join('，');
   if (!caseName && /案/.test(court) && /(法院|委员会|仲裁)/.test(court)) {
@@ -188,7 +197,7 @@ function parseCase(s) {
     else left.push(g);
   }
   if (left.length) d.source = left.join('，');
-  return { type: 'cn_judgment', data: d, conf: court ? 'high' : 'low' };
+  return { type: 'cn_judgment', data: d, conf: court ? 'high' : docType && !left.length ? 'mid' : 'low' };
 }
 
 /* ---------- 中文“作者：《题名》，……”式（含旧式写法）识别 ---------- */
@@ -196,8 +205,9 @@ const PUB_WORD = /(出版社|书局|书店|印书馆|出版公司|出版有限�
 function parseLegacyCN(s) {
   const [main0, note] = splitNote(stripEnd(s));
   const main = stripEnd(main0);
-  const b = findBook(main);
+  let b = findBook(main);
   if (!b) return null;
+  { const b2 = b.start === 0 && findBook(main, b.end), mid = b2 && main.slice(b.end, b2.start); if (b2 && /^[一-鿿]{1,12}(?:主编|编著|编|著)?[：:]$/.test(mid)) b = b2; }
   let authorPart = main.slice(0, b.start).trim();
   const hadColon = /[：:]$/.test(authorPart);
   authorPart = authorPart.replace(/[：:]\s*$/, '').trim();
@@ -218,13 +228,16 @@ function parseLegacyCN(s) {
   }
   let rest = main.slice(b.end).trim();
   let m;
-  if ((m = rest.match(/^[（(]([^）)]+)[）)]/))) {
-    const inner = m[1];
-    const em = inner.match(/(第[\d一二三四五六七八九十]+版|修订版|增订版|重排版|修订本|增订本)/);
-    if (em) d.edition = em[1];
-    const vol = inner.replace(em ? em[1] : '', '').trim();
-    if (vol) d.volume = vol;
-    rest = rest.slice(m[0].length).trim();
+  if (/^[（(][^）)]+[）)]/.test(rest)) {
+    while ((m = rest.match(/^[（(]([^）)]+)[）)]/))) {   // （第一卷）（第一分册）：依次排列（第39条）
+      const inner = m[1];
+      const em = inner.match(/(第[\d一二三四五六七八九十]+版|修订版|增订版|重排版|修订本|增订本)/);
+      if (em) d.edition = em[1];
+      const vol = inner.replace(em ? em[1] : '', '').trim();
+      if (vol && d.volume && !/^(?:第.+?(?:卷|辑|册|分册|编|部|集)|[上中下][卷册])+$/.test(vol)) break;
+      if (vol) d.volume = (d.volume || '') + vol;
+      rest = rest.slice(m[0].length).trim();
+    }
   } else if ((m = rest.match(/^(第[\d一二三四五六七八九十]+(?:卷|辑|册)(?:第[\d一二三四五六七八九十]+(?:辑|期|册))?)/))) {
     d.volume = m[1]; d.jikan = true; rest = rest.slice(m[0].length).trim();
   }
@@ -236,7 +249,12 @@ function parseLegacyCN(s) {
     if (/^《[^》]+》\s*(\d{4}\s*年|第\s*\d+\s*卷)/.test(g)) g = '载' + g;   // 缺少“载”字的期刊来源
     if (/^https?:\/\//i.test(g)) { d.url = g; continue; }
     if ((m = g.match(/^(?:最后)?(?:访问|浏览|检索|查阅)(?:日期|时间)?[:：为]?\s*(.+)$/)) || (m = g.match(/^(.+?)\s*(?:最后)?访问$/))) { d.access = m[1]; continue; }
-    if (/译$/.test(g) && !d.translators) { d.translators = g.replace(/译$/, ''); continue; }
+    if (/(编译|译注|选译|节译|校译|译校)$/.test(g)) { d.others = [d.others, g].filter(Boolean).join('，'); continue; }
+    if (/译$/.test(g) && !(kind === 'chapter' ? d.bookTrans : d.translators)) {
+      let t = g.replace(/译$/, '');   // “蒋毅，季红明译”：译者之间误用逗号
+      for (let k = i - 1; k >= 0 && left.length && left[left.length - 1] === segs[k] && /^[一-鿿·]{2,12}$/.test(segs[k]) && !PUB_WORD.test(segs[k]); k--) t = left.pop() + '、' + t;
+      if (kind === 'chapter') d.bookTrans = t; else d.translators = t; continue;
+    }
     if (/(?<!点|勘)校$/.test(g) && !/学校$/.test(g)) { d.proof = g.replace(/校$/, ''); continue; }
     if (/(点校|整理|勘校|校注|校点)$/.test(g)) { d.others = g; continue; }
     if ((m = g.match(/^[载載](.+)$/))) {
@@ -283,6 +301,7 @@ function parseLegacyCN(s) {
       d.publisher = g.replace(/^[一-鿿]{2,5}[：:]\s*/, ''); d.year = yearOf(segs[i + 1]); i++; if (!kind) kind = 'book'; continue;
     }
     if ((m = g.match(/^(\d{4})\s*年\s*(修订|增订)?\s*自版$/))) { d.publisher = (m[2] || '') + '自版'; d.year = m[1]; kind = kind || 'book'; continue; }
+    if (/^(?:详见|尤见|尤其参见|参见|见)第.+[页条段节章]/.test(g) || (d.page && /^(?:脚)?注(?:释)?\s*[\d一二三四五六七八九十]+$/.test(g))) { d.page = (d.page ? d.page + '，' : '') + g; continue; }
     if (/^((?:尤其是|特别是|尤见)?第.*页.*|第.*[章节编].*|[Pp]{1,2}\.?\s*\d.*|\d+\s*[-—–~]\s*\d+\s*页|\d+\s*页|案例\s*\d+|“.+?”条)$/.test(g)) { d.page = (d.page ? d.page + '，' : '') + g; continue; }
     if ((m = g.match(/^(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)$/)) && (kind === 'web' || d.site || kind === 'wechat')) { d.date = m[1]; continue; }
     if (!kind && !d.site && /(网|网站|官网|博客|栏目)$/.test(g)) { kind = 'web'; d.site = g; continue; }
@@ -424,7 +443,7 @@ function parseGBT(s0) {
 }
 
 /* ---------- 英文常见格式（Bluebook / APA / Chicago / 本手册） ---------- */
-const PUBLISHERS = /(Press|Publishing|Publishers?|Books|Verlag|Ltd\.?|Inc\.?|Group|House|Macmillan|Routledge\w*|Springer|Wiley|Elgar|Hart|Kluwer|Brill|Sweet & Maxwell|Thomson Reuters|LexisNexis|West|Aspen|Clarendon|Penguin|Norton|Knopf|Belknap|Butterworths|Dalloz|Montchrestien|Beck|Giuffrè|UTET|Bloomsbury|Blackwell|Sage|Polity|Verso|Edward Elgar|Hachette|HarperCollins|Basic Books|Free Press)$/;
+const PUBLISHERS = /(Press|Academic|Publishing|Publishers?|Books|Verlag|Ltd\.?|Inc\.?|Group|House|Macmillan|Routledge\w*|Springer|Wiley|Elgar|Hart|Kluwer|Brill|Sweet & Maxwell|Thomson Reuters|LexisNexis|West|Aspen|Clarendon|Penguin|Norton|Knopf|Belknap|Butterworths|Dalloz|Montchrestien|Beck|Giuffrè|UTET|Bloomsbury|Blackwell|Sage|Polity|Verso|Edward Elgar|Hachette|HarperCollins|Basic Books|Free Press)$/;
 function namesAndTitle(head) {
   const chunks = head.split(/,\s+/);
   if (chunks.length < 2) return { authors: '', title: head };
@@ -432,18 +451,29 @@ function namesAndTitle(head) {
   if (chunks.length > 2 && / & /.test(chunks[1]) && chunks[1].split(/\s+/).length <= 7) k = 2;
   return { authors: chunks.slice(0, k).join(', '), title: chunks.slice(k).join(', ') };
 }
-const unItal = s => clean(s).replace(/^[*_]+|[*_]+$/g, '').replace(/^[“"]|[”"]$/g, '').replace(/[.,]$/, '');
+const X5f = k => root.CiteParse[k] || (() => null);
+const unItal = s => { let t = clean(s).replace(/^[*_]+|[*_]+$/g, '').replace(/[,]$/, ''); const q = t.match(/^([“"])([^“”"]*)([”"])[.,]?$/); if (q) t = q[2]; return t.replace(/[.,]$/, ''); };
+/** 作者（像人名）, 书名, 出版社（首字母大写的短语）, 年份 */
+function bookShape(m) {
+  const h = root.CiteParse.enHead(m[1] + ', ' + m[2]);
+  return !!h.authors && h.title.split(/\s+/).length >= 2 && /^[A-ZÀ-Þ][\p{L}&.'’\- ]{1,60}$/u.test(m[5]) && !/\d/.test(m[5]) && !/\b(?:Journal|Review|Quarterly|Law Reports?)\b/.test(m[5]);
+}
 function parseEN(s0) {
   let s = clean(s0).replace(/\s+\.$/, '.');
   let m;
   const body = s.replace(/\.$/, '');
   // 网络
   if ((m = body.match(/^(.*?),?\s*(https?:\/\/\S+?)(?:,\s*(?:visited|accessed|last visited)(?: on)?\s+(.+))?$/i))) {
-    const head = m[1].replace(/,\s*$/, '');
+    const head = m[1].replace(/[,;.]?\s*\b(?:see also|also see|see|available at)\s*[,:]?\s*$/i, '').replace(/[,\s]+$/, '');
+    if (/[a-z)]{2,}\.\s+(?:See|Cf\.)[\s,]/.test(head)) return null;   // 前面有说明文字，先切分
     const d = { url: m[2], access: m[3] || '' };
+    const sp = root.CiteParse.enSpecial && root.CiteParse.enSpecial(head, d); if (sp) return sp;
+    // 图书、论文附网址（第100条第3款）：… , also see Online Library of Liberty, http://…
+    const al = head.match(/^(.+?),\s*(?:also see|see also)\s+([^,]+)$/i), core = al ? al[1] : head;
+    if (core && (al || (/\d{4}/.test(core) && !/\([^()]*\p{L}{3,}[^()]*\d{4}\)$/u.test(core)))) { const c = [X5f('parseENForms'), X5f('parseENMore'), parseEN].map(f => { try { return f(core); } catch (e) { return null; } }).find(r => r && r.conf !== 'low' && /^en_(?:book|article|chapter|statute|case)$/.test(r.type)); if (c) { c.data.also = [al ? al[2] : '', d.url].filter(Boolean).join(', '); return c; } }
     const sm = head.match(/^(.*?),?\s*([^,]+?)\s*\(([^()]+\d{4})\)$/);
-    if (sm) { const nt = namesAndTitle(sm[1]); Object.assign(d, { authors: nt.authors, title: unItal(nt.title || sm[1]), site: sm[2], date: sm[3] }); }
-    else { const nt = namesAndTitle(head); Object.assign(d, { authors: nt.authors, title: unItal(nt.title) }); }
+    if (sm) { const nt = root.CiteParse.webHead(sm[1]); Object.assign(d, { authors: nt.authors, title: unItal(nt.title || sm[1]), site: sm[2], date: sm[3], access: '' }); }
+    else { const nt = root.CiteParse.webHead(head); Object.assign(d, { authors: nt.authors, title: unItal(nt.title) }); }
     return { type: 'en_web', data: d, conf: 'mid', via: '英文网络文献' };
   }
   // 美国案例
@@ -488,12 +518,23 @@ function parseEN(s0) {
     const rm = pub.match(/^(?:(.*?)\s+)?(rev\.|revised|abr\.|abridged|student|special)\s+ed\.$/i); if (rm) { ed = rm[2].toLowerCase().replace(/^revised$/, 'rev.').replace(/^abridged$/, 'abr.') + ' ed.'; pub = rm[1] || ''; }
     return { type: 'en_book', data: { authors: m[1], title: m[2], page: m[3] || '', publisher: pub, edition: ed, year: m[6] }, conf: 'mid', via: 'Bluebook 图书', notes: pub ? [] : ['Bluebook图书格式不含出版社，请补充'] };
   }
+  // 文集中的章节（没有编者）：A, B & C, Title, in Book (3rd ed.), Oxford Academic, 2023
+  if ((m = body.match(/^(.+?),\s+in:?\s+([A-Z][^()]*?)(?:\s*\(\s*(\d+\w*|rev\.)\s*ed(?:n|ition)?\.?\s*\)|,\s+(\d+(?:st|nd|rd|th|d)|rev\.)\s+ed(?:n|ition)?\.?)?,\s+([A-Z][^,()]*?),\s*(\d{4})(?:,\s*(.+))?$/i)) && /^[A-Z]/.test(m[2]) && !/\beds?\.?,|\(eds?\.?\)/.test(m[2]) && /,\s/.test(m[1])) {
+    const h = root.CiteParse.enHead(m[1].replace(/\s*[‘“"](.+?)[,.]?[’”"]$/, ' $1'));
+    if (h.authors && h.title) return { type: 'en_chapter', data: { authors: h.authors, title: unItal(h.title), book: m[2], edition: (m[3] || m[4] || '').replace(/d$/, x => (/\dd$/.test(m[3] || m[4]) ? '' : x)), publisher: m[5], year: m[6], page: m[7] || '' }, conf: 'high', via: '英文文集' };
+  }
+  // 没有年份的期刊：…, Vindobona Journal of …, 15(2), 345-364
+  if ((m = body.match(/^(.+),\s+((?=[^,]*\b(?:Journal|Review|Quarterly|Yearbook|Bulletin|Archives?)\b|[^,]+,\s+(?:Vol\.?\s*)?\d{1,4}\s*\(\d)[A-Z][^,]*?),\s+(?:Vol\.?\s*)?(\d{1,4})(?:\s*\((\d+(?:[-–\/]\d+)?)\))?,\s*(?:pp?\.\s*)?(\d+)\s*[-–]\s*(\d+)(?:,?\s*\(?(\d{4})\)?)?$/))) {
+    const h = root.CiteParse.enHead(m[1]);
+    if (h.authors && h.title) return { type: 'en_article', data: { authors: h.authors, title: unItal(h.title), journal: m[2], volume: m[3], issue: m[4] || '', first: m[5] + '-' + m[6], year: m[7] || '', style: '2' }, conf: 'high', via: '英文期刊', notes: [`“${m[5]}-${m[6]}”是文章起止页，引用特定内容请填写“所引页码”`] };
+  }
   // 本手册图书 / 文集
-  if ((m = body.match(/^(.+?),\s+(.+?)(?:\s*\(((?:\d+\w*|rev\.)\s*ed\.)\))?,\s+(?:translated by (.+?),\s+)?([^,]+?),\s*(\d{4})(?:,\s*(.+))?$/)) && PUBLISHERS.test(m[5])) {
+  if ((m = body.match(/^(.+?),\s+(.+?)(?:\s*\(((?:\d+\w*|rev\.)\s*ed\.)\))?,\s+(?:translated by (.+?),\s+)?([^,]+?),\s*(\d{4})(?:,\s*(.+))?$/)) && (PUBLISHERS.test(m[5]) || bookShape(m))) {
     const head = m[1] + ', ' + m[2];
     const inm = head.match(/^(.+?),\s+(.+?),\s+in\s+(.+?)\s+(eds?\.),\s+(.+)$/);
-    if (inm) return { type: 'en_chapter', data: { authors: inm[1], title: unItal(inm[2]), editors: inm[3], book: inm[5], publisher: m[5], year: m[6], page: m[7] || '' }, conf: 'high', via: '英文文集' };
-    const nt = namesAndTitle(head);
+    if (inm) return { type: 'en_chapter', data: { authors: inm[1], title: unItal(inm[2]), editors: inm[3], book: inm[5], edition: m[3] || '', publisher: m[5], year: m[6], page: m[7] || '' }, conf: 'high', via: '英文文集' };
+    const ed = head.match(/^(.+?)\s+((?:chief )?eds?\.),\s+(.+)$/);   // A, B et al. eds., Title
+    const nt = ed ? { authors: ed[1] + ' ' + ed[2], title: ed[3] } : namesAndTitle(head);
     const em = String(nt.title).match(/^(.+?),\s*((?:\d+(?:st|nd|rd|th|d)|rev\.|revised)\s+ed\.)$/i);   // 本手册以外的写法：书名, 9th ed., 出版社
     if (em && !m[3]) { nt.title = em[1]; m[3] = em[2].replace(/(\d+)d\b/, '$1'); }
     let a = nt.authors, role = '';
@@ -686,12 +727,19 @@ function parseAny(text) {
   const { body: b1 } = stripNumber(s);
   const { lead, body: b2 } = stripLead(b1);
   const X5 = root.CiteParse, rem = X5.stripRemarks(b2), tail = hasCJK(rem.s.replace(/[（）]/g, '')) ? { s: rem.s, note: '' } : X5.tailNote(rem.s);
-  const body = tail.s;
+  let body = tail.s;
+  const enBody = X5.enAccess && X5.enAccess(body, lead); if (enBody) body = enBody;
   const tryAll = [];
   if (GBT_RE.test(body)) tryAll.push(parseGBT);
-  if (/[『「]/.test(body) || /^(大|最|.{1,6}(高|地|家|簡))(判|決)/.test(body)) tryAll.push(parseJP, X5.parseJPMore);
-  if (hasCJK(body)) tryAll.push(parseGuidingRev, parseCase, parseLaw, parseLegacyCN, root.CiteParse.parseCNGeneric, parseWebCN);
-  else tryAll.push(X5.parseDEMore, parseDE, X5.parseENMore, parseEN);
+  if (/[『「]/.test(body) || /^(大|最|.{1,6}(高|地|家|簡))(判|決)/.test(body)) tryAll.push(parseJP, X5.parseJPCaseFull, X5.parseJPMore);
+  else if (/裁判所|大審院/.test(body)) tryAll.push(X5.parseJPCaseFull);
+  if (hasCJK(body)) tryAll.push(parseGuidingRev, X5.parseCNForms, parseCase, parseLaw, parseLegacyCN, root.CiteParse.parseCNGeneric, X5.parseUN, X5.parseCNUrl, parseWebCN);
+  else {
+    const lg = X5.latinLang(body);
+    tryAll.push(X5.parseENForms, X5.parseDEForms);
+    if (lg === 'ru') tryAll.push(X5.parseRU); else if (lg === 'fr') tryAll.push(X5.parseFR); else if (lg === 'it') tryAll.push(X5.parseIT);
+    else tryAll.push(X5.parseDEMore, parseDE, ...(lg === 'de' ? [] : [X5.parseENMore, parseEN]));   // 法文、意大利文、俄文不套用英文规则
+  }
   let fallback = null;
   for (const fn of tryAll) {
     if (!fn) continue;
@@ -701,9 +749,10 @@ function parseAny(text) {
     r.data = r.data || {};
     for (const k of ['page', 'pin']) if (r.data[k]) { const pp = U.splitPlusPages(r.data[k]); if (pp.extra) { r.data[k] = pp.page; r.notes = (r.notes || []).concat(U.plusNote(pp.extra)); } }
     if (lead && !r.data.lead) r.data.lead = adaptLead(lead, T.TYPES[r.type].lang);
-    r.via = r.via || { parseCase: '司法案例', parseLaw: '法律文件', parseLegacyCN: '中文引注', parseWebCN: '中文网络文献' }[fn.name] || fn.name;
+    r.via = r.via || { parseCase: '司法案例', parseLaw: '法律文件', parseLegacyCN: '中文引注', parseWebCN: '中文网络文献', parseUN: '联合国文件', parseCNUrl: '附有链接的引注' }[fn.name] || fn.name;
     r.notes = (r.notes || []).concat((r.leftovers || []).length ? ['以下内容未能归入字段：' + r.leftovers.join('；')] : [], rem.removed.length ? ['已去掉附注：' + rem.removed.join('；')] : []);
     if (tail.note && !r.data.note) r.data.note = tail.note;
+    if (r.data.url && !T.TYPES[r.type].fields.some(f => f.k === 'url')) { r.notes.push(`已有纸质出版信息，链接没有写入（第50条）：${r.data.url}`); delete r.data.url; }
     if (r.conf !== 'low') return r;
     if (!fallback) fallback = r;   // 识别不完整的结果先留着，继续尝试其他规则
   }
@@ -729,7 +778,7 @@ function parseWebCN(s) {
   for (const g of segs) {
     if (g === url) continue;
     let m;
-    if ((m = g.match(/^(.+?)\s*访问$/)) || (m = g.match(/^(?:最后)?访问(?:日期|时间)?[:：]?\s*(.+)$/))) d.access = m[1];
+    if ((m = g.match(/^(.+?)\s*(?:最后)?访问$/)) || (m = g.match(/^(?:最后)?访问(?:日期|时间)?[:：]?\s*(.+)$/))) d.access = m[1];
     else if (!d.site) { const mm = g.match(/^(?:载)?(.+?)\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)?$/); d.site = mm[1]; d.date = mm[2] || ''; }
     else left.push(g);
   }
@@ -749,12 +798,12 @@ function fixText(input, opts) {
   const urls = [];
   s = s.replace(/https?:\/\/[^\s，。；、）)》”]+/g, u => { urls.push(u); return '\u0005' + (urls.length - 1) + '\u0006'; });
   const rep = (re, to, m, r) => { const t = s.replace(re, to); if (t !== s) { s = t; note(m, r); } };
-  const zh = hasCJK(s);
+  const jp = /[\u3040-\u30ff]|前掲|『/.test(s), zh = hasCJK(s.replace(/（注：.*）/g, '')) && !jp;
   if (zh) {
     rep(/^(参见|又见|另见|见)\s*[：:]\s*/, '$1', '引领词后不加冒号', '第8条');
-    rep(/(?<![一-鿿])(详见|参看|参阅)(?=\S)/, '参见', '概括引用统一用“参见”', '第8条');
+    rep(/(?<![一-鿿])(?<![，,](?=详见第[\d一二三四五六七八九十]+[^，。；]{0,4}[页条段节章]))(详见|参看|参阅)(?=\S)/, '参见', '概括引用统一用“参见”', '第8条');
     rep(/载于/g, '载', '来源前标注“载”，不写“载于”', '第8条');
-    rep(/(?<=[一-鿿）］a-zA-Z])\s*著\s*[：:]?\s*(?=《)/g, '：', '原创作品作者后省略“著”字，作者与作品之间用冒号', '第25、27条');
+    rep(/(?<=[一-鿿）］a-zA-Z])(?<![编译合原校名专论遗])\s*著\s*[：:]?\s*(?=《)/g, '：', '原创作品作者后省略“著”字，作者与作品之间用冒号', '第25、27条');
     rep(/(?<=[一-鿿）］])(主编|编著|编译|编|整理|译注)(?=《)/g, '$1：', '作者（编者）与作品之间用冒号', '第25条');
     rep(new RegExp('[\\[【〔<〈(（]\\s*(' + NAT_LIST + ')\\s*[\\]】〕>〉)）]', 'g'), '［$1］', '外籍作者国籍用方括号［ ］标注', '第33条');
     rep(new RegExp('[\\[【〔［<〈(]\\s*(' + DYN_LIST + ')\\s*[\\]】〕］>〉)](?=[\\u4e00-\\u9fff])', 'g'), '（$1）', '古籍作者的朝代用圆括号（ ）标注', '第34条');
@@ -771,7 +820,7 @@ function fixText(input, opts) {
     // 出版信息
     rep(new RegExp('([，,]\\s*)(' + CITY_LIST + ')\\s*[:：]\\s*(?=[\\u4e00-\\u9fff]{2,}(出版|书局|书店|印书馆|社))', 'g'), '$1', '出版社之前不写所在城市', '第41条');
     rep(/(出版社|书局|书店|印书馆|出版公司|有限公司|出版集团)\s*[，,]\s*(\d{4})\s*(年)?\s*(版)?(?=[，,。；]|$)/g, (m, p, y) => p + y + '年版', '出版信息写作“出版社××年版”', '第41条');
-    rep(/(出版社|书局|书店|印书馆|出版公司|有限公司|出版集团)(\d{4})(?:年)?(?!年|版|\d|月)/g, '$1$2年版', '出版信息写作“出版社××年版”', '第41条');
+    rep(/(出版社|书局|书店|印书馆|出版公司|有限公司|出版集团)(\d{4})(?:年)?(?!年|版|\d|月|重印|影印|重排|活字|刻本|抄本|石印|印本|修订|增订|自版)/g, '$1$2年版', '出版信息写作“出版社××年版”', '第41条');
     rep(/(\d{4})版(?=[，,。；]|$)/g, '$1年版', '出版信息写作“××年版”', '第41条');
     // 期刊卷期
     rep(/》\s*[，,]?\s*(\d{4})\s*[，,]?\s*[（(]\s*0*(\d+)\s*[)）]/g, '》$1年第$2期', '期刊出版信息写作“××年第×期”', '第43条');
@@ -787,7 +836,7 @@ function fixText(input, opts) {
     rep(/[，,]\s*[Pp]{1,2}\s*\.?\s*(\d+(?:\s*[-–—~]\s*\d+)?)(?=\s*[。；]?$|[；;])/g, (m, p) => '，第' + p.replace(/\s*[-–—~]\s*/, '-') + '页', '中文文献页码写作“第×页”', '第48条');
     rep(/[，,]\s*(\d+(?:-\d+)?)\s*页(?=[。；]|$)/g, '，第$1页', '页码写作“第×页”', '第48条');
     // 网络文献
-    rep(/[，,]?\s*[（(\[【]?\s*(?:最后)?(?:访问|浏览|查阅|检索|引用)(?:日期|时间)?\s*[:：为]?\s*(\d{4})\s*[-./年]\s*(\d{1,2})\s*[-./月]\s*(\d{1,2})\s*日?\s*[）)\]】]?/g, (m, y, mo, d) => '，' + y + '年' + (+mo) + '月' + (+d) + '日访问', '访问日期写作“×年×月×日访问”，不写“最后访问”', '第54条');
+    if (urls.length) rep(/[，,]?\s*[（(\[【]?\s*(?:最后)?(?:访问|浏览|查阅|检索|引用)(?:日期|时间)?\s*[:：为]?\s*(\d{4})\s*[-./年]\s*(\d{1,2})\s*[-./月]\s*(\d{1,2})\s*日?\s*[）)\]】]?/g, (m, y, mo, d) => '，' + y + '年' + (+mo) + '月' + (+d) + '日访问', '访问日期写作“×年×月×日访问”，不写“最后访问”', '第54条');
     rep(/最后访问/g, '访问', '不写“最后访问”', '第54条');
     // 法律文件
     if (opts.stripPRC !== false) rep(/《中华人民共和国([^《》〈〉]{2,30}?(?:法|法典|条例|修正案)(?:（[^）]*）)?)》/g, '《$1》', '法律名称中的“中华人民共和国”可以省略', '第67条');
@@ -804,6 +853,7 @@ function fixText(input, opts) {
       rep(/(?<=（\d{4}）[一-鿿\d]{1,20}?)\s+(?=\d+号)/g, '', '案号中不留空格', '第89条');
     }
     // 再次引用
+    rep(/^同上注\s*[\[［〔【(（]?\s*(\d+)\s*[\]］〕】)）]?/, (m, n) => '同前注' + U.refMark(+n, opts.noteStyle), '“同上注”不加序号，有序号的写“同前注〔×〕”', '第13条');
     rep(/^同上(?:书|文|引)?(?=[，,。]|$)/, '同上注', '前后紧邻的相同文献写“同上注”', '第13条');
     rep(/^(?:前引|前揭|同前引|前注|同前|参见前注|见前注)\s*(?:注\s*)?[\[［〔【(（]?\s*(\d+)\s*[\]］〕】)）]?\s*[，,]?/, (m, n) => '同前注' + U.refMark(+n, opts.noteStyle) + '，', '再次引用写作“同前注〔×〕”', '第13条');
     s = s.replace(/^(同前注[^，。]*)，\s*(?=[。.]?$)/, '$1');   // 后面没有页码等内容时不留逗号
@@ -816,7 +866,7 @@ function fixText(input, opts) {
   // 英文部分
   rep(/\bpp\.\s*/g, 'p. ', '页码为复数也用p.，不用pp.', '第107条');
   rep(/\bp\.(?=\d)/g, 'p. ', 'p.与页码之间空一格', '第107条');
-  rep(/\b(\d+)\s*[–—]\s*(\d+)\b/g, '$1-$2', '页码区间用短横线“-”', '第107条');
+  if (!zh && !jp) rep(/\b(\d+)\s*[–—]\s*(\d+)\b/g, '$1-$2', '页码区间用短横线“-”', '第107条');
   rep(/\bId\.(?=,|\s|$)/g, 'Ibid.', '紧邻的相同文献用“Ibid.”', '第101条');
   rep(/\bIbid(?!\.)/g, 'Ibid.', 'Ibid.后加实心点', '第101条');
   rep(/\bet al(?![.\w])/g, 'et al.', 'et al.后加实心点', '第102条');
@@ -830,7 +880,8 @@ function fixText(input, opts) {
   const plainEnd = s.replace(/[\s]+$/, '');
   if (zh && !/[。？！]$/.test(plainEnd) && !/[.]$/.test(plainEnd)) { s = plainEnd.replace(/[，,；;]$/, '') + '。'; note('引注以句号结尾', '第25条'); }
   else if (zh && /[一-鿿》）”页版]\.$/.test(plainEnd)) { s = plainEnd.slice(0, -1) + '。'; note('中文引注以中文句号结尾', '第24条'); }
-  else if (!zh && !/[.?!]$/.test(plainEnd)) { s = plainEnd.replace(/[,;]$/, '') + '.'; note('英文引注以实心点结尾', '第102条'); }
+  else if (jp && !/[。？！.]$/.test(plainEnd)) { s = plainEnd.replace(/[，,；;]$/, '') + '。'; }
+  else if (!zh && !jp && !/[.?!。）]$/.test(plainEnd)) { s = plainEnd.replace(/[,;]$/, '') + '.'; note('英文引注以实心点结尾', '第102条'); }
   return { text: s, changes };
 }
 
@@ -946,7 +997,8 @@ function processBatch(text, opts) {
         else if (g.kind === 'text') p = { via: 'text', text: root.CiteParse.tidyText(g.text), lang: hasCJK(g.text) ? 'zh' : 'en', changes: [], notes: [], raw: src, okey: src };
         else {
           const parsed = root.CiteParse.parseCite(src);
-          if (parsed) p = citePart(parsed, src, src, null, root.CiteParse.tidyText(g.pre));
+          if (parsed && g.court && !parsed.data.court) { p = citePart(Object.assign({}, parsed, { data: Object.assign({}, parsed.data, { court: g.court }) }), src, src, null, ''); const noC = T.formatCitation(parsed.type, Object.assign({}, parsed.data, { court: '' }), opts); p.text = g.pre + stripEnd(noC.text); p.pre = g.pre; }
+          else if (parsed) p = citePart(parsed, src, src, null, root.CiteParse.tidyText(g.pre));
           else { const fx = fixText(src, opts); p = { via: 'fix', text: (g.pre || '') + fx.text, pre: g.pre || '', lang: hasCJK(fx.text) ? 'zh' : 'en', changes: fx.changes, notes: [], raw: src, okey: src }; }
         }
         if (g.open) p.text = stripEnd(p.text);
@@ -1006,17 +1058,22 @@ let collator;
 try { collator = new Intl.Collator('zh-Hans-CN-u-co-pinyin'); } catch (e) { collator = { compare: (a, b) => (a < b ? -1 : a > b ? 1 : 0) }; }
 function sortKey(type, d) {
   const t = T.TYPES[type];
-  if (t.lang === 'zh') { const p = P.parseCNPeople(d.authors || d.reporter || d.organ || ''); const ttl = U.toPlain(stripBook(d.title || d.name || d.caseName || d.site || d.account || '')); return (p.list[0] ? p.list[0].name : ttl) + '\u0000' + ttl; }
+  if (t.lang === 'zh') { const p = P.parseCNPeople(d.authors || d.reporter || d.organ || ''); const ttl = U.toPlain(stripBook(d.title || d.name || d.caseName || d.site || d.account || '')); return (p.list[0] ? p.list[0].name : ttl || '\uffff' + (d.url || '')) + '\u0000' + ttl; }   // 只有网址的排在最后
   const p = P.parseWesternPeople(d.authors || '');
-  return (p.list[0] ? P.surname(p.list[0]) : '') + '\u0000' + (d.title || d.name || '');
+  return (p.list[0] ? P.surname(p.list[0]) : d.title || d.name || d.site ? '' : '\uffff') + '\u0000' + (d.title || d.name || d.url || '');
 }
 function bibliography(entries, opts) {
   opts = Object.assign({}, T.DEFAULT_OPTS, opts || {});
   const by = opts.bibGroup || 'lang';
   const rows = entries.filter(e => T.TYPES[e.type]).map(e => {
     const t = T.TYPES[e.type];
+    if (e.src) {   // 没有识别的条目：照原文列出，不用推测的字段
+      const raw = stripEnd(stripLead(stripNumber(e.src).body).body), zh = hasCJK(raw.replace(/https?:\/\/\S+/g, '').replace(/\d{4}年\d{1,2}月\d{1,2}日(?:最后)?访问/, ''));
+      return { type: e.type, lang: zh ? 'zh' : 'en', cat: 'other', text: raw + (zh ? '。' : '.'), key: '\uffff' + raw, year: '', raw: true };
+    }
     const d = Object.assign({}, e.data, { lead: '', page: '', pin: '', note: '', intro: '', transfer: '', loc: t.lang === 'zh' ? e.data.loc : '' });
     if (t.cat === 'law') { d.article = ''; d.section = ''; }
+    if (e.type === 'cn_undoc' && d.loc) d.loc = String(d.loc).split(/[，,]/).filter(x => !/^第.+[页段条节章]$|^原则|^\d+(?:-\d+)?$/.test(x.trim())).join('，');
     const r = T.formatCitation(e.type, d, opts);
     return { type: e.type, lang: t.lang, cat: t.cat, text: r.text, key: sortKey(e.type, e.data), year: yearOf(e.data.year || e.data.date || '') };
   });

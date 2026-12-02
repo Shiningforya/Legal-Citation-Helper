@@ -86,7 +86,7 @@ function parseDEMore(s0) {
 
 /* ---------- 英文 ---------- */
 const PUB_ABBR = { OUP: 'Oxford University Press', CUP: 'Cambridge University Press', HUP: 'Harvard University Press', YUP: 'Yale University Press' };
-const PUB = /^(?:OUP|CUP|HUP|YUP|Hart|Elgar|Routledge|Springer|Sweet & Maxwell|.*(?:Press|Publishing|Publishers|Books|Elgar|Hart|Routledge|Kluwer|Brill|Springer|Wiley|Maxwell|Butterworths|LexisNexis|Penguin|Beck|Nomos|Verlag))$/;
+const PUB = /^(?:OUP|CUP|HUP|YUP|Hart|Elgar|Routledge|Springer|Sweet & Maxwell|.*(?:Press|Academic|Publishing|Publishers|Books|Elgar|Hart|Routledge|Kluwer|Brill|Springer|Wiley|Maxwell|Butterworths|LexisNexis|Penguin|Beck|Nomos|Verlag))$/;
 const NAME = /^\p{Lu}[\p{L}.'’\-]*(?:\s+(?:van|von|de|der|den|di|la|du|el|bin)?\s*\p{Lu}[\p{L}.'’\-]*){1,4}$/u;
 /** 分开作者与标题：A, B, C & D, Title ／ A & B, Title ／ A, Title */
 function enHead(head) {
@@ -128,6 +128,7 @@ function parseENMore(s0) {
       if ((em = m[3].match(/^(.+?)\s*\(eds?\.?\),?\s+(.+)$/)) || (em = m[3].match(/^(.+?\bet al\.?),\s+(.+)$/)) || (em = m[3].match(/^([^,]+),\s+(.+)$/))) { editors = em[1].replace(/\bet al$/, 'et al.'); book = em[2]; }
       return { type: 'en_chapter', data: Object.assign({ authors: m[1], title: m[2], editors, book }, base), conf: 'high', via: 'OSCOLA 文集', notes };
     }
+    if ((m = pub[1].match(/^(.+?),\s+in:?\s+([A-Z].+)$/)) && !/\beds?\.?[,)]/.test(m[2])) { const h0 = enHead(m[1]); if (h0.authors && h0.title) return { type: 'en_chapter', data: Object.assign({ authors: h0.authors, title: h0.title, book: m[2] }, base), conf: 'high', via: 'OSCOLA 文集', notes }; }
     const h = enHead(pub[1]);
     if (h.authors) return { type: 'en_book', data: Object.assign({ authors: h.authors, title: h.title }, base), conf: 'high', via: 'OSCOLA 图书', notes };
   }
@@ -162,5 +163,107 @@ function parseJPMore(s0) {
   return { type: 'jp_article', data: d, conf: d.journal && d.year ? 'high' : 'mid', via: '日文', notes };
 }
 
-Object.assign(X, { stripRemarks, tailNote, parseDEMore, parseENMore, parseJPMore, enHead });
+/* ---------- 附有网址的引注 ---------- */
+const ACC = /[,，]?\s*[（(]?\s*(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(?:最后)?\s*(?:访问|浏览|查阅|检索)\s*[）)]?\s*[。.]?\s*$/;
+/** 英文网络文献末尾写了中文访问日期：换成英文写法（第100条） */
+function enAccess(body, lead) {
+  const m = String(body).match(ACC); if (!m || +m[2] < 1 || +m[2] > 12) return null;
+  const head = body.slice(0, m.index).replace(/[,，\s]+$/, '');
+  if (hasCJK(head) || !/https?:\/\//.test(head)) return null;
+  if (/^\s*https?:/.test(head) && !/^(?:See|Also see|Cf\.)/.test(lead || '')) return null;   // 只有网址的，按引领词判断语种
+  return `${head}, visited on ${+m[3]} ${U.EN_MONTHS[+m[2] - 1]} ${m[1]}`;
+}
+const ORG = /\b(?:Nations|Collection|Department|Ministry|Commission|Council|Committee|Office|Bureau|Agency|Association|Organi[sz]ation|Court|Conference|Institute|Library|University|Bank|Government|Secretariat|Authority|Centre|Center|Foundation|Union|Law)\b/;
+/** 英文网页：作者（个人或机构）与题名 */
+function webHead(head) {
+  const c = head.split(/,\s+/);
+  if (c.length < 2) return { authors: '', title: head };
+  if (ORG.test(c[0]) && !/\bCase\b|\sv\.?\s/.test(c[0]) && c[0].split(/\s+/).length <= 8) return { authors: c[0], title: c.slice(1).join(', ') };
+  return enHead(head);
+}
+const FR_CH = { 'first civil': '1re civ.', 'second civil': '2e civ.', 'third civil': '3e civ.', commercial: 'com.', social: 'soc.', criminal: 'crim.' };
+/** 附有网址的英文条目中的法律、案例 */
+function enSpecial(head, d) {
+  let m;
+  // 香港条例的英文写法
+  if ((m = head.match(/^(.+?\bOrdinance)(?:\s*\((Cap\.[^()]+)\)|,\s*((?:Ord|Cap|L\.\s?N)\.?\s*(?:No\.?)?\s*[^,]+?))?$/)) && (m[2] || m[3])) return { type: 'en_statute', data: { sys: 'uk', name: m[1], number: m[2] || m[3], url: d.url }, conf: 'high', via: '英文法律', notes: ['香港法律文件引用中文版本的，名称用简体中文（第81条）'] };
+  // 法国最高法院判决（第120条）
+  if ((m = head.match(/^French (?:Court of Cassation|Supreme Court|Cour de cassation),?\s+(First Civil|Second Civil|Third Civil|Commercial|Social|Criminal) (?:Division|Chamber)(?:,?\s+(.+?))?,\s+(\d{1,2} [A-Z][a-z]+ \d{4}|[A-Z][a-z]+ \d{1,2}, \d{4}),\s*(?:No\.?|n°)\s*([\d.\-]+)$/i))) {
+    const no = m[4].replace(/^(\d{2}-\d{2})(\d{3})$/, '$1.$2');
+    return { type: 'fr_case', data: { court: 'Cass.', chamber: FR_CH[m[1].toLowerCase()], date: m[3], name: (m[2] || '').trim(), no, url: d.url }, conf: 'high', via: '法国案例', notes: ['法国法院案例按第120条改用法文缩写写法，请核对'] };
+  }
+  return null;
+}
+const LOOKALIKE = { А: 'A', В: 'B', С: 'C', Е: 'E', Н: 'H', К: 'K', М: 'M', О: 'O', Р: 'P', Т: 'T', Х: 'X' };
+const symClean = s => clean(s).replace(/[\u0400-\u042f]/g, c => LOOKALIKE[c] || c).replace(/\.\s+/g, '.').replace(/([A-Z])\.(?=\d)/g, '$1.');
+/** 联合国文件（第86条）：《名称》，机构与文件性质，编号，日期 */
+function parseUN(s0) {
+  const s = clean(s0).replace(/[。.]\s*$/, '');
+  const b = X.findBook(s);
+  if (!b || b.start > 0 || !/联合国|安理会|国际法委员会/.test(s) || /出版社/.test(s)) return null;
+  let rest = s.slice(b.end), m;
+  const d = { title: b.inner }, loc = [];
+  if ((m = rest.match(/^\s*[（(]([^（）()]*[A-Z\u0400-\u042f]\s*\/[^（）()]*(?:\([^()]*\)[^（）()]*)?)[）)]/))) { d.symbol = symClean(m[1]); rest = rest.slice(m[0].length); }
+  for (const g of rest.split(/[，,]/).map(x => x.trim()).filter(Boolean)) {
+    if (/^https?:/.test(g)) d.url = g;
+    else if ((m = g.match(/^(?:见|参见)?\s*(https?:\S+)$/))) d.url = m[1];
+    else if ((m = g.match(/^(\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)\s*(通过|发布)?$/))) { d.date = m[1]; d.action = m[2] || ''; }
+    else if (/(?:访问|浏览)$/.test(g)) continue;
+    else if (!d.symbol && (/^[A-Z\u0400-\u042f]{1,4}\//.test(g) || /^\d+\s*[A-Z]?\s*[(（][ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩIVX]+[)）]$/.test(g))) d.symbol = symClean(g);
+    else if (!d.organ && /^(?:联合国|安理会|国际法委员会|人权理事会)/.test(g)) d.organ = g;
+    else loc.push(g);
+  }
+  if (!d.symbol && !d.organ && (!/联合国|国际法委员会/.test(d.title) || /(?:公约|条约|协定|宪章|议定书|盟约)$/.test(d.title))) return null;   // 公约按第85条
+  if (!d.symbol && !d.organ && !loc.length && !d.url) return null;
+  if (loc.some(x => /条$/.test(x)) && !d.symbol && !d.organ) return null;   // 公约的条文，不是联合国文件
+  if (loc.length) d.loc = loc.join('，');
+  return { type: 'cn_undoc', data: d, conf: 'high', via: '联合国文件' };
+}
+const CASENO = /^[（(〔\[]\s*\d{4}\s*[）)〕\]]\s*[\u4e00-\u9fff][\u4e00-\u9fff\d]{0,20}?第?\s*\d+\s*号/;
+/** 引注后附网址：……，参见https://…，2026年4月20日访问 */
+function parseCNUrl(s0) {
+  let s = clean(s0).replace(/[。.]\s*$/, ''), acc = '';
+  const am = s.match(ACC); if (am) { acc = `${am[1]}年${+am[2]}月${+am[3]}日`; s = s.slice(0, am.index); }
+  const m = s.match(/^(.+?)[，,]?\s*(?:参见|详见|见|载于?)?\s*([\u4e00-\u9fff“”]{0,14}?)\s*(https?:\/\/[^\s，。；、）)》”]+)\s*$/);
+  if (!m) return null;
+  const core = m[1].replace(/[，,]\s*(?:参见|详见|见|载于?)?\s*$/, '').trim(), site = m[2].replace(/^(?:参见|详见|见|载于?)/, ''), url = m[3].replace(/[,.;]+$/, '');
+  let k;
+  // 案号 + 裁判文书网链接
+  if ((k = core.match(CASENO))) {
+    const dt = core.slice(k[0].length);
+    if (dt && !/^[\u4e00-\u9fff]{0,8}(?:判决书|裁定书|调解书|决定书|裁决书)$/.test(dt)) return null;
+    return { type: 'cn_judgment', data: { court: '', caseNo: k[0], docType: dt, source: [site, url, acc && acc + '访问'].filter(Boolean).join('，') }, conf: 'mid', via: '司法案例', notes: ['原文没有写裁判机关和文书类型，请补充（第87条）'] };
+  }
+  const un = parseUN(core); if (un) { un.data.url = url; return un; }
+  // 《国际文件》（制定机构，日期），第×条：国际组织名称置于书名号之前（第85条）
+  const b = X.findBook(core);
+  if (b && b.start === 0 && (k = core.slice(b.end).match(/^\s*(?:[（(]([^（）()]+)[）)])?\s*(?:[，,]?\s*(第.+?[条款项段]))?$/)) && (k[1] || k[2])) {
+    let prefix = '', paren = k[1] || '';
+    const ps = paren.split(/[，,]\s*/), o = ps.findIndex(x => /(?:会议|组织|委员会|大会|联盟|理事会|协会|学会|联合会|议会)$/.test(x));
+    if (o >= 0) { prefix = ps[o]; ps.splice(o, 1); paren = ps.join('，'); }
+    return { type: 'cn_foreignlaw', data: { prefix, name: b.inner, paren, article: k[2] || '', url }, conf: 'high', via: '国际文件', notes: prefix ? ['国际组织名称已移至书名号之前（第85条）'] : [] };
+  }
+  return null;
+}
+/** 一句中的几个案号：此外上海市××法院（2022）沪…号判决书、（2022）沪…号判决书也持同样观点 */
+function splitCases(s) {
+  const NO = '[（(\\[【〔［]\\s*\\d{4}\\s*[）)\\]】〕］]\\s*[\\u4e00-\\u9fff][\\u4e00-\\u9fff\\d]{0,20}?第?\\s*\\d+\\s*号', DT = '(?:[\\u4e00-\\u9fff]{0,8}?(?:判决书|裁定书|调解书|决定书|裁决书))?', CT = '[\\u4e00-\\u9fff]{2,30}?法院';
+  const m = s.match(new RegExp('^(.*?)(' + CT + ')\\s*(' + NO + DT + ')'));
+  if (!m) return null;
+  let pre = m[1], court = m[2];
+  // 法院名称之前的连接词、引导语
+  const c = court.match(/^.*(?:参见|[见如]|例如|此外|另外|同时|而且|并且|再如|又如|比如|其中|还有|以及|[，,：:])(?![皋东])/); if (c && /法院$/.test(court.slice(c[0].length)) && court.length - c[0].length >= 4) { pre += c[0]; court = court.slice(c[0].length); }
+  if (/《|https?:/.test(pre)) return null;
+  const out = [{ kind: 'cite', pre, src: court + m[3], open: true }];
+  let rest = s.slice(m[0].length), k;
+  while ((k = rest.match(new RegExp('^([、，；]?(?:和|及|与|以及)?)\\s*(' + CT + ')?\\s*(' + NO + DT + ')'))) && (k[1] || k[2])) {
+    if (k[2]) { court = k[2]; out.push({ kind: 'cite', pre: k[1], src: k[2] + k[3], open: true }); } else out.push({ kind: 'cite', pre: k[1], src: k[3], open: true, court });
+    rest = rest.slice(k[0].length);
+  }
+  if (out.length === 1 && !pre && (!rest || /^[，,。]/.test(rest))) return null;
+  if (rest.replace(/[。.]/g, '')) out.push({ kind: 'text', text: rest }); else out[out.length - 1].open = false;
+  return out;
+}
+
+Object.assign(X, { enAccess, webHead, enSpecial, parseUN, parseCNUrl, splitCases, stripRemarks, tailNote, parseDEMore, parseENMore, parseJPMore, enHead });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

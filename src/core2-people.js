@@ -84,7 +84,8 @@ const PARTICLES = /^(van|von|de|del|della|der|den|di|da|du|la|le|ter|ten|dos|das
 function normWesternName(n) {
   n = clean(n).replace(/^[,，;]+|[,，;]+$/g, '').trim();
   if (!n) return n;
-  if (n === n.toUpperCase() && /[A-Z]{3,}/.test(n) && !/^[A-Z]\.?$/.test(n)) {   // RICHARD A. POSNER → Richard A. Posner
+  if (n === n.toUpperCase() && /[A-Z]{3,}/.test(n) && /\s/.test(n)) {   // 单独一个全大写的词是机构简称（OECD），不改
+      // RICHARD A. POSNER → Richard A. Posner
     n = n.toLowerCase().replace(/(^|[\s\-'.])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
   }
   n = n.replace(/\b([A-Z])\.(?=[A-Z])/g, '$1. ');      // C.A. → C. A.
@@ -105,6 +106,7 @@ function parseWesternPeople(str) {
   if ((m = s.match(/[,\s]*(et al\.?|et a\.|u\.\s?a\.|и др\.|ほか|他)$/i))) { res.etal = true; s = s.slice(0, m.index).trim(); }
   let parts;
   if (/;/.test(s)) parts = s.split(/\s*;\s*/);
+  else if (/\b(?:Department|Ministry|Office|Commission|Council|Committee|Bureau|Agency|Institute|Cent(?:re|er)|Organi[sz]ation|Association|Authority)\b/.test(s) && !/&|,/.test(s)) parts = [s];   // 机构名称中的 and 不是并列作者
   else parts = s.split(/\s*,?\s*&\s*|\s*,?\s+and\s+|\s+et\s+|\s*\/\s*|\s+и\s+|\s+e\s+(?=[A-Z])|\s*＝\s*/);
   const names = [];
   for (const part of parts) {
