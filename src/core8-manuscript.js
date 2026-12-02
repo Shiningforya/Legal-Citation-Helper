@@ -82,6 +82,19 @@ function rewriteNotes(notesXml, changes, kind) {
 /* ---------- 脚注问题检查：缺少要素、无法识别 ---------- */
 const SHORT_RE = /^(?:参见|又见|另见|见)?\s*(同上|同前|前引|前注|上引|Ibid|Id\.|supra|op\. cit)/i;
 const PAGE_KEYS = ['page', 'pin'];
+/** 已识别的引注缺少的必要出版信息 */
+const NEED = {
+  cn_article: [['journal', '期刊'], ['year', '年份'], ['issue', '期号']], cn_book: [['publisher', '出版社'], ['year', '年份']], cn_thesis: [['school', '学校'], ['year', '年份']],
+  en_article: [['journal', '期刊'], ['year', '年份']], en_book: [['publisher', '出版社'], ['year', '年份']], en_chapter: [['book', '文集名称'], ['publisher', '出版社'], ['year', '年份']],
+  de_article: [['journal', '期刊'], ['year', '年份']], de_book: [['publisher', '出版社'], ['year', '年份']],
+  jp_article: [['journal', '期刊'], ['year', '年份']], jp_book: [['publisher', '出版社'], ['year', '年份']],
+};
+function missing(p) {
+  if (!p || p.via !== 'parse' || p.short) return [];
+  const d = p.data || {}, has = k => !!String(d[k] == null ? '' : d[k]).trim();
+  return (NEED[p.type] || []).filter(([k]) => !has(k)
+    && !(k === 'issue' && (has('volume') || has('date'))) && !(k === 'journal' && has('book')) && !(k === 'year' && has('date'))).map(x => x[1]);
+}
 /** 看起来像文献引注（而非说明性文字） */
 function looksCited(t) {
   return /《|〈|“[^”]{2,}”\s*[，,]\s*载|载于?《|\bv\.\s|https?:\/\/|出版社|\b(19|20)\d{2}\b.*\d+\s*\(|Law Review|L\.\s?Rev|Journal/i.test(t);
@@ -109,6 +122,7 @@ function noteIssues(item) {
       if (p.short) continue;
       if (p.over && (p.over.added || []).length) add('warn', 'AI 补充，原文没有：' + p.over.added.map(x => x.label + '“' + x.v + '”').join('、') + '，请核对');
       (p.warns || []).filter(w => w.lv === 'error').forEach(w => add('error', w.m, w.r));
+      const miss = missing(p); if (miss.length) add('error', '缺少' + miss.join('、'));
       const t = T.TYPES[p.type], d = p.data || {};
       if (t && /article|book|chapter|thesis/.test(p.type) && t.fields.some(f => PAGE_KEYS.includes(f.k)) && !PAGE_KEYS.some(k => String(d[k] || '').trim()))
         add('warn', d.lead ? '未标页码：概括引用可不标；引用具体内容时请补充' : '未标页码：引用特定内容须标明页码', '第48条');
@@ -125,5 +139,5 @@ function noteIssues(item) {
   return out;
 }
 
-root.CiteDoc = { readNotes, rewriteNotes, paraText, KIND, noteIssues, guessTitle, looksCited };
+root.CiteDoc = { missing, readNotes, rewriteNotes, paraText, KIND, noteIssues, guessTitle, looksCited };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

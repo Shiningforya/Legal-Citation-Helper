@@ -461,7 +461,7 @@ def('jp_article', {
   format(d, ctx) {
     let s = jpAuthors(d.authors) + '「' + clean(d.title).replace(/^「|」$/g, '') + '」';
     if (clean(d.book)) s += clean(d.editors).replace(/編$/, '') + '編『' + clean(d.book).replace(/^『|』$/g, '') + '』（' + clean(d.publisher) + '，' + yearOf(d.year) + '年）';
-    else s += clean(d.journal) + (clean(d.vol) ? clean(d.vol) + '巻' : '') + (clean(d.no) ? clean(d.no) + '号' : '') + '（' + yearOf(d.year) + '年）';
+    else s += clean(d.journal) + (clean(d.vol) ? clean(d.vol) + '巻' : '') + (clean(d.no) ? clean(d.no) + '号' : '') + (yearOf(d.year) ? '（' + yearOf(d.year) + '年）' : '');
     s += jpPage(d.page) + (d.ika && clean(d.page) ? '以下' : '');
     return s;
   },

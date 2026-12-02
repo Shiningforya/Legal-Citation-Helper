@@ -246,7 +246,11 @@ const JOURNAL_ABBR = {
   'Vand. L. Rev.': 'Vanderbilt Law Review', 'B.U. L. Rev.': 'Boston University Law Review', 'Notre Dame L. Rev.': 'Notre Dame Law Review',
   'Ohio St. L.J.': 'Ohio State Law Journal', 'Mod. L. Rev.': 'Modern Law Review', 'Oxford J. Legal Stud.': 'Oxford Journal of Legal Studies',
   'Cambridge L.J.': 'Cambridge Law Journal', 'L.Q. Rev.': 'Law Quarterly Review', 'Eur. J. Int\'l L.': 'European Journal of International Law',
-  'Colum. J. Asian L.': 'Columbia Journal of Asian Law', 'Wash. U. L. Rev.': 'Washington University Law Review', 'Fordham L. Rev.': 'Fordham Law Review',
+  'Colum. J. Asian L.': 'Columbia Journal of Asian Law', 'Wash. U. L. Rev.': 'Washington University Law Review', 'U. Pa. Asian L. Rev.': 'University of Pennsylvania Asian Law Review',
+  'U. Pa. J. Int\'l L.': 'University of Pennsylvania Journal of International Law', 'U. Pa. J. Bus. L.': 'University of Pennsylvania Journal of Business Law',
+  'Bus. Law.': 'Business Lawyer', 'Del. J. Corp. L.': 'Delaware Journal of Corporate Law', 'J. Corp. L.': 'Journal of Corporation Law',
+  'Transactions: Tenn. J. Bus. L.': 'Transactions: Tennessee Journal of Business Law', 'Colum. Bus. L. Rev.': 'Columbia Business Law Review',
+  'Fordham L. Rev.': 'Fordham Law Review',
 };
 const ABBR_TOKENS = {
   'L.': 'Law', 'Rev.': 'Review', 'J.': 'Journal', "Int'l": 'International', 'Comp.': 'Comparative', 'U.': 'University', 'Am.': 'American',

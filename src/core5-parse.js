@@ -9,10 +9,12 @@ const { clean, cnText, stripBook, stripEnd, yearOf, hasCJK } = U;
 /* ---------- 文本切分工具 ---------- */
 const OPEN = '《〈（(“「『[［【〔{', CLOSE = '》〉）)”」』]］】〕}';
 function splitTop(s, seps) {
-  const out = []; let depth = 0, cur = '', inQ = false;
+  const out = []; let depth = 0, cur = '', inQ = false, de = 0;
   for (const ch of s) {
     if (ch === '"') inQ = !inQ;
-    if (OPEN.includes(ch)) depth++;
+    if (ch === '„') { de++; depth++; }   // 德文引号 „…“
+    else if (ch === '“' && de) { de--; depth = Math.max(0, depth - 1); }
+    else if (OPEN.includes(ch)) depth++;
     else if (CLOSE.includes(ch)) depth = Math.max(0, depth - 1);
     if (depth === 0 && !inQ && seps.includes(ch)) { out.push(cur); cur = ''; continue; }
     cur += ch;
@@ -237,10 +239,12 @@ function parseLegacyCN(s) {
     if (/译$/.test(g) && !d.translators) { d.translators = g.replace(/译$/, ''); continue; }
     if (/(?<!点|勘)校$/.test(g) && !/学校$/.test(g)) { d.proof = g.replace(/校$/, ''); continue; }
     if (/(点校|整理|勘校|校注|校点)$/.test(g)) { d.others = g; continue; }
-    if ((m = g.match(/^载(.+)$/))) {
+    if ((m = g.match(/^[载載](.+)$/))) {
       const src = m[1].trim();
       let mm;
       if ((mm = src.match(/^《(.+?)》\s*(\d{4})\s*年\s*第?\s*0*(\d+|[一二三四五六七八九十]+)\s*期(?:[（(](.+?)[）)])?$/))) { kind = 'article'; Object.assign(d, { journal: mm[1], year: mm[2], issue: mm[3] }); if (mm[4]) { d.style = 'qd'; d.date = mm[4]; } continue; }
+      if ((mm = src.match(/^《(.+?)》\s*(\d{4})\s*年\s*(\d{1,2}\s*月(?:特刊|增刊|专刊|專刊|号|號|刊)|(?:特刊|增刊|专刊|專刊)(?:第?\s*\d+\s*[号號期])?)$/))) { kind = 'article'; Object.assign(d, { journal: mm[1], year: mm[2], issue: mm[3].replace(/\s+/g, '') }); continue; }
+      if ((mm = src.match(/^《([^《》]+)》$/)) && i === segs.length - 1 && d.authors) { kind = 'article'; d.journal = mm[1]; continue; }
       if ((mm = src.match(/^《(.+?)》\s*第\s*(\d+)\s*卷\s*第\s*(\d+)\s*期\s*[（(]\s*(\d{4})\s*年?\s*[）)]$/))) { kind = 'article'; Object.assign(d, { journal: mm[1], volume: mm[2], issue: mm[3], year: mm[4], style: 'vq' }); continue; }
       if ((mm = src.match(/^《(.+?)》\s*第\s*(\d+)\s*期\s*[（(]\s*(\d{4})\s*年?\s*[）)]$/))) { kind = 'article'; Object.assign(d, { journal: mm[1], issue: mm[2], year: mm[3], style: 'vq' }); continue; }
       if ((mm = src.match(/^《(.+?)》\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)$/))) { kind = 'news'; Object.assign(d, { paper: mm[1], date: mm[2] }); continue; }
@@ -265,6 +269,7 @@ function parseLegacyCN(s) {
       if ((mm = src.match(/^(.+?)\s*(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}-\d{1,2}-\d{1,2})?$/))) { kind = 'web'; Object.assign(d, { site: mm[1], date: mm[2] || '' }); continue; }
     }
     if ((m = g.match(/^(.*?)(\d{4})\s*年\s*(博士|硕士|学士)(?:学位)?论文$/))) { kind = 'thesis'; Object.assign(d, { school: m[1], year: m[2], degree: m[3] }); continue; }
+    if ((m = g.match(/^(.+?)\s*(博士|硕士|碩士|学士|學士)(?:学位|學位)?(?:论文|論文)$/)) && /^\d{4}\s*年?$/.test(segs[i + 1] || '')) { kind = 'thesis'; Object.assign(d, { school: m[1], year: yearOf(segs[++i]), degree: m[2].replace('碩', '硕').replace('學', '学') }); continue; }
     if (/(会议论文|年会论文)$/.test(g)) { kind = 'conf'; d.conf = g.replace(/(会议)?论文$/, ''); continue; }
     if (kind === 'conf' && (m = g.match(/^(\d{4}年\d{1,2}月(?:\d{1,2}日)?)\s*于\s*(.+)$/))) { d.date = m[1]; d.place = m[2]; continue; }
     if (kind === 'news' && (m = g.match(/^第?\s*0*([A-Z]?\d+)\s*版$/))) { d.edition = m[1]; continue; }
@@ -653,12 +658,14 @@ function parseAny(text) {
   let s = dropDoi(clean(text));
   if (!s) return null;
   const { body: b1 } = stripNumber(s);
-  const { lead, body } = stripLead(b1);
+  const { lead, body: b2 } = stripLead(b1);
+  const X5 = root.CiteParse, rem = X5.stripRemarks(b2), tail = hasCJK(rem.s.replace(/[（）]/g, '')) ? { s: rem.s, note: '' } : X5.tailNote(rem.s);
+  const body = tail.s;
   const tryAll = [];
   if (GBT_RE.test(body)) tryAll.push(parseGBT);
-  if (/[『「]/.test(body) || /^(大|最|.{1,6}(高|地|家|簡))(判|決)/.test(body)) tryAll.push(parseJP);
+  if (/[『「]/.test(body) || /^(大|最|.{1,6}(高|地|家|簡))(判|決)/.test(body)) tryAll.push(parseJP, X5.parseJPMore);
   if (hasCJK(body)) tryAll.push(parseGuidingRev, parseCase, parseLaw, parseLegacyCN, root.CiteParse.parseCNGeneric, parseWebCN);
-  else tryAll.push(parseDE, parseEN);
+  else tryAll.push(X5.parseDEMore, parseDE, X5.parseENMore, parseEN);
   let fallback = null;
   for (const fn of tryAll) {
     if (!fn) continue;
@@ -668,9 +675,15 @@ function parseAny(text) {
     r.data = r.data || {};
     if (lead && !r.data.lead) r.data.lead = adaptLead(lead, T.TYPES[r.type].lang);
     r.via = r.via || { parseCase: '司法案例', parseLaw: '法律文件', parseLegacyCN: '中文引注', parseWebCN: '中文网络文献' }[fn.name] || fn.name;
-    r.notes = (r.notes || []).concat((r.leftovers || []).length ? ['以下内容未能归入字段：' + r.leftovers.join('；')] : []);
+    r.notes = (r.notes || []).concat((r.leftovers || []).length ? ['以下内容未能归入字段：' + r.leftovers.join('；')] : [], rem.removed.length ? ['已去掉附注：' + rem.removed.join('；')] : []);
+    if (tail.note && !r.data.note) r.data.note = tail.note;
     if (r.conf !== 'low') return r;
     if (!fallback) fallback = r;   // 识别不完整的结果先留着，继续尝试其他规则
+  }
+  // 出处只写在附注里：载［出版物待核，链接路径显示为《投资者》第25辑］
+  if (!fallback && rem.removed.length) {
+    const b = findBook(body), k = rem.removed.join('').match(/《([^》]+)》\s*(第\s*\d+\s*(?:辑|卷|期))?/);
+    if (b && k && /[：:]$/.test(body.slice(0, b.start).trim())) fallback = { type: 'cn_chapter', data: { authors: body.slice(0, b.start).replace(/[：:]\s*$/, '').trim(), title: b.inner, book: k[1], volume: k[2] || '', jikan: true }, conf: 'low', via: '中文引注', notes: ['出处取自附注，请核对：' + rem.removed.join('；')] };
   }
   return fallback;
 }

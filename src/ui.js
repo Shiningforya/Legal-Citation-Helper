@@ -745,7 +745,7 @@ const SHORT_NOTE = /^(?:参见|又见|另见|见)?\s*(同上|同前|前引|前�
 /** 可能是文献引注（而不是说明文字） */
 const maybeCite = raw => CD.looksCited(raw) || /(19|20)\d{2}|出版|第\s*[\d一二三四五六七八九十]+\s*[期卷辑版页]|[载載]/.test(raw);
 /** 需要 AI 处理的部分：规则无法识别的引注，以及缺少必要信息的引注 */
-const aiTargets = items => items.flatMap(it => it.parts.filter(p => !p.over && !p.short && p.raw && (p.via === 'fix' ? !SHORT_NOTE.test(p.raw) && maybeCite(p.raw) : (p.warns || []).some(w => w.lv === 'error'))));
+const aiTargets = items => items.flatMap(it => it.parts.filter(p => !p.over && !p.short && p.raw && (p.via === 'fix' ? !SHORT_NOTE.test(p.raw) && maybeCite(p.raw) : (p.warns || []).some(w => w.lv === 'error') || CD.missing(p).length)));
 /** 识别结果中原文没有的内容（由 AI 或联网补充，须核对） */
 function addedFields(type, data, raw) {
   const norm = x => String(x || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
@@ -1157,7 +1157,7 @@ function renderPaste(box) {
     if (note && note.paras > 1) meta.append(el('span', { class: 'badge', title: '改写后多个段落会合并为一段' }, `${note.paras} 段`));
     const acts = el('div', { class: 'acts' });
     if (isDoc && it.changed) acts.append(el('label', { class: 'use', title: '勾选后写入导出的书稿' }, el('input', { type: 'checkbox', class: 'switch', checked: docUse.has(it.n), onchange: e => { if (e.target.checked) docUse.add(it.n); else docUse.delete(it.n); renderDocInfo(); renderResults(); } }), '采用修改'));
-    const fixRaw = isBad ? (it.parts.find(p => p.via === 'fix' && CD.guessTitle(p.raw)) || {}).raw : null;
+    const fixRaw = isBad ? (it.parts.find(p => lookable(p)) || {}).raw : null;
     const aiParts = it.parts.filter(p => p.raw && !p.short && !p.manual && !SHORT_NOTE.test(p.raw) && (p.via === 'parse' || maybeCite(p.raw)));
     acts.append(el('button', { class: 'btn ghost sm', onclick: () => row.classList.toggle('open') }, '对照'),
       el('button', { class: 'btn ghost sm', onclick: () => copyRich(it.html, it.plain) }, '复制'));
@@ -1180,6 +1180,9 @@ function renderPaste(box) {
     if (ul.children.length) det.append(ul);
     row.append(det); box.append(row);
   }
+  // 统计全部条目（不受“只看有问题的”影响）
+  const ps = list.flatMap(it => it.parts);
+  nParse = ps.filter(p => p.manual || p.via === 'parse').length; nFix = ps.length - nParse; nAI = ps.filter(p => p.over && p.over.ai).length;
   $('#resStat').textContent = `${list.length} 条 · 识别 ${nParse}${nAI ? '（AI ' + nAI + '）' : ''} · 校对 ${nFix}` + (nBad ? ` · 缺少信息 ${nBad}` : '');
 }
 
@@ -1199,7 +1202,9 @@ async function lookupOne(raw, btn) {
   noteHint.set(raw, await findHint(raw));
   renderResults();
 }
-const lookupRaws = items => [...new Set(items.filter(it => CD.noteIssues(it).some(x => x.lv === 'error')).flatMap(it => it.parts.filter(p => p.via === 'fix' && !p.manual && CD.guessTitle(p.raw)).map(p => p.raw)))];
+const lookupRaws = items => [...new Set(items.filter(it => CD.noteIssues(it).some(x => x.lv === 'error')).flatMap(it => it.parts.filter(lookable).map(p => p.raw)))];
+/** 可以联网查找的部分：未识别，或识别了但缺少出版信息 */
+const lookable = p => p.raw && !p.manual && !(p.over && p.over.manual) && (p.via === 'fix' || CD.missing(p).length > 0) && !!CD.guessTitle(p.raw);
 async function lookupAll(items, btn) {
   const raws = lookupRaws(items || noteItems()).filter(r => !noteHint.has(r) || items);
   if (!raws.length) return toast('没有可查找的条目');

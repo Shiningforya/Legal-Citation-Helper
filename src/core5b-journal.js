@@ -108,7 +108,7 @@ function parseCNGeneric(s0) {
     // Zotero / APA / MLA 等参考文献格式中的页码范围是文章起止页（第48条）
     if (page && !explicit && /[-–—～~]/.test(page)) notes.push(`页码“${page.replace(/\s+/g, '')}”可能是文章起止页，引用特定内容时请改为所引的具体页码（第48条）`);
     Object.assign(d, { journal: jname, year, issue, page });
-    return { type: 'cn_article', data: d, conf: jm || issue ? 'high' : 'mid', via: '中文引注（通用识别）', notes };
+    return { type: 'cn_article', data: d, conf: jm || issue ? 'high' : vol || /[学报刊志誌]$|评论|研究/.test(jname) ? 'mid' : 'low', via: '中文引注（通用识别）', notes };
   }
   // 图书：题名后出现出版社
   const pm = rest.match(PUBLISHER_RE);

@@ -172,7 +172,7 @@ def('cn_article', {
     const st = d.style || 'yq';
     if (st === 'vq') info = (v ? '第' + v + '卷' : '') + (n ? '第' + n + '期' : '') + (y ? '（' + y + '年）' : '');
     else {
-      info = (y ? y + '年' : '') + (n ? (/[期号辑]$/.test(n) ? n : '第' + n + '期') : '');
+      info = (y ? y + '年' : '') + (n ? (/[期号號辑刊]$/.test(n) ? n : '第' + n + '期') : '');
       if (st === 'qd' && clean(d.date)) info += '（' + cnDate(d.date) + '）';
     }
     if (!y) ctx.warn('缺少年份', '第43条');
