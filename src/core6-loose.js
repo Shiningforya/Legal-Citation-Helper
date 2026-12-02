@@ -142,7 +142,7 @@ function parseLoose(text) {
   const strict = X.parseAny(raw);
   if (strict && strict.conf === 'high') return strict;
   let loose = null;
-  try { loose = hasCJK(raw) ? looseCN(raw) : looseEN(raw); } catch (e) { loose = null; }
+  try { const s = X.dropDoi(raw); loose = hasCJK(s) ? looseCN(s) : looseEN(s); } catch (e) { loose = null; }
   // 规则识别结果不比自然语言拆解差时（如 Bluebook 图书缺出版社而置信度为中），仍用规则识别结果
   const score = r => (r && r.data ? Object.values(r.data).filter(v => String(v || '').trim()).length + (r.data.title && (r.data.authors || r.data.editors) ? 2 : 0) : -1);
   if (strict && strict.conf !== 'low' && score(strict) >= score(loose)) return strict;
@@ -323,6 +323,7 @@ function normalizeAI(obj) {
     if (f.kind === 'select' && !f.opts.some(o => (Array.isArray(o) ? o[0] : o) === v)) continue;
     d[p.key] = v;
   }
+  if (/^\s*(doi\b|10\.\d{4,9}\/)/i.test(d.title || '')) delete d.title;   // DOI 不是标题
   return { type: obj.type, data: d, conf: 'high', via: 'AI 拆解', notes: (obj.notes || []).map(String).filter(Boolean) };
 }
 

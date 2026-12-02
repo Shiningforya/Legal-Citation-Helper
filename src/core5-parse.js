@@ -646,9 +646,11 @@ function parseStructured(text) {
 }
 
 /* ---------- 总入口：识别单条引注 ---------- */
+/** 去掉“DOI: 10.…”一类附注（手册不要求著录），以免被当作标题或出版社 */
+const dropDoi = s => String(s).replace(/[,，.。;；\s]*[［\[(（]?\bdoi\s*[:：]\s*10\.\d{4,9}\/[^\s,，;；。\]］)）]+[\]］)）]?/ig, '').trim() || String(s);
 function parseAny(text) {
   const st = parseStructured(text); if (st && st.length) return st[0];
-  let s = clean(text);
+  let s = dropDoi(clean(text));
   if (!s) return null;
   const { body: b1 } = stripNumber(s);
   const { lead, body } = stripLead(b1);
@@ -885,15 +887,22 @@ function processBatch(text, opts) {
     const n = opts.keepNum && num ? num : (opts.start || 1) + idx - 1;
     const parts = [];
     for (const rp of rawParts) {
-      let parsed = rp.parsed || (opts.overrides && opts.overrides.get(rp.raw)) || null;
+      // 采用的修改（手动编辑、AI、联网结果）：按原文查找；题录记录没有原文，按内容查找
+      const okey = rp.raw || (rp.parsed ? '\u0005' + JSON.stringify([rp.parsed.type, rp.parsed.data]) : '');
+      const over = (opts.overrides && okey && opts.overrides.get(okey)) || null;
+      if (over && over.text != null) {   // 直接改写的文字
+        parts.push({ via: 'fix', manual: true, text: over.text, lang: hasCJK(over.text) ? 'zh' : 'en', changes: [], notes: [], raw: rp.raw, okey, over });
+        continue;
+      }
+      let parsed = over || rp.parsed || null;
       if (!parsed && mode === 'smart') parsed = parseAny(rp.raw);
-      const usable = parsed && parsed.conf !== 'low' && T.TYPES[parsed.type];
+      const usable = parsed && (over || parsed.conf !== 'low') && T.TYPES[parsed.type];
       if (usable) {
         const r = T.formatCitation(parsed.type, parsed.data, opts);
-        parts.push({ via: 'parse', parser: parsed.via, type: parsed.type, data: parsed.data, text: r.text, lang: r.lang, warns: r.warns, notes: parsed.notes || [], raw: rp.raw });
+        parts.push({ via: 'parse', parser: parsed.via, type: parsed.type, data: parsed.data, text: r.text, lang: r.lang, warns: r.warns, notes: parsed.notes || [], raw: rp.raw, okey, over });
       } else {
         const fx = fixText(rp.raw, opts);
-        parts.push({ via: 'fix', text: fx.text, lang: hasCJK(fx.text) ? 'zh' : 'en', changes: fx.changes, notes: parsed && parsed.conf === 'low' ? ['识别结果不完整，已改用保守校对：' + (parsed.leftovers || []).join('；')] : [], raw: rp.raw });
+        parts.push({ via: 'fix', text: fx.text, lang: hasCJK(fx.text) ? 'zh' : 'en', changes: fx.changes, notes: parsed && parsed.conf === 'low' ? ['识别结果不完整，已改用保守校对：' + (parsed.leftovers || []).join('；')] : [], raw: rp.raw, okey, low: parsed && T.TYPES[parsed.type] ? { type: parsed.type, data: parsed.data } : null });
       }
     }
     // 再次引用
@@ -917,7 +926,7 @@ function processBatch(text, opts) {
     const keys = parts.map(p => (p.via === 'parse' ? keyOf(p.type, p.data) : null));
     prevKey = parts.length === 1 ? keys[0] : null;
     const out = joinParts(parts);
-    items.push({ n, num, input, text: out, plain: U.toPlain(out), html: U.toHTML(out), parts, changed: U.toPlain(out) !== input.replace(/^(?:注\s*)?[\[［〔【(（]?\s*\d{1,4}\s*[\]］〕】)）.．、]?\s*/, '') });
+    items.push({ idx, n, num, input, text: out, plain: U.toPlain(out), html: U.toHTML(out), parts, changed: U.toPlain(out) !== input.replace(/^(?:注\s*)?[\[［〔【(（]?\s*\d{1,4}\s*[\]］〕】)）.．、]?\s*/, '') });
   }
   return items;
 }
@@ -950,7 +959,11 @@ function bibliography(entries, opts) {
   const langOf = r => (r.lang === 'zh' ? LANGS[0] : r.lang === 'en' ? LANGS[1] : r.lang === 'ja' ? LANGS[2] : LANGS[3]);
   const catOf = r => CAT_LABEL[r.cat] || CAT_LABEL.other;
   const CATS = CAT_ORDER.map(c => CAT_LABEL[c]);
-  const levels = { lang: [[langOf, LANGS]], cat: [[catOf, CATS]], catlang: [[catOf, CATS], [langOf, LANGS]], langcat: [[langOf, LANGS], [catOf, CATS]], none: [] }[by] || [[langOf, LANGS]];
+  // 平铺：中文论文、中文著作、…、英文论文、英文著作……
+  const FLAT_CATS = ['论文', '著作'].concat(CATS.filter(c => c !== '论文' && c !== '著作'));
+  const flatOf = r => langOf(r).replace(/文献$/, '') + catOf(r);
+  const FLATS = LANGS.flatMap(l => FLAT_CATS.map(c => l.replace(/文献$/, '') + c));
+  const levels = { lang: [[langOf, LANGS]], cat: [[catOf, CATS]], catlang: [[catOf, CATS], [langOf, LANGS]], langcat: [[langOf, LANGS], [catOf, CATS]], flat: [[flatOf, FLATS]], none: [] }[by] || [[langOf, LANGS]];
   // 同一组内有多个语种时：中文在前，其次英文、日文、其他外文
   const LR = { zh: 0, en: 1, ja: 2 }, lr = r => (r.lang in LR ? LR[r.lang] : 3);
   const sortList = list => {
@@ -971,6 +984,6 @@ function bibliography(entries, opts) {
   return out;
 }
 
-root.CiteParse = { findBook, splitNote, parseAny, parseGBT, parseLegacyCN, parseLaw, parseCase, parseEN, parseJP, parseStructured, fixText, processBatch, bibliography, shortCite, keyOf, splitTop, stripNumber, stripLead, guessSite, CAT_LABEL };
+root.CiteParse = { findBook, splitNote, parseAny, parseGBT, parseLegacyCN, parseLaw, parseCase, parseEN, parseJP, parseStructured, fixText, processBatch, bibliography, shortCite, keyOf, splitTop, stripNumber, stripLead, dropDoi, guessSite, CAT_LABEL };
 if (typeof module !== 'undefined' && module.exports) module.exports = { U: root.CiteUtil, P: root.CitePeople, T: root.CiteTypes, X: root.CiteParse };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

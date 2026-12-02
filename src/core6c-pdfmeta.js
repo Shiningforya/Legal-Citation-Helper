@@ -37,6 +37,7 @@ const looksCNName = n => NAME_TOKEN.test(n) && (/[·‧]/.test(n) || SURNAME2.te
 // 数据库与下载站在首页加印的名称、水印，不能当作标题
 const BANNER = /(国家哲学社会科学学术期刊数据库|国家哲学社会科学文献中心|中国知网|CNKI|中国学术期刊|万方数据|维普资讯|维普网|超星|读秀|北大法宝|北大法意|法信|National Social Sciences Database|下载自|本文献由|仅供个人学习|版权所有)/i;
 function plausibleTitle(v, zhDoc) {
+  if (/^\s*(doi\b|10\.\d{4,9}\/|https?:)/i.test(String(v || ''))) return false;
   const t = String(v || ''); if (!t || BANNER.test(t)) return false;
   const cjk = (t.match(/[\u4e00-\u9fff]/g) || []).length, letters = (t.match(/[A-Za-z]/g) || []).length, digits = (t.match(/\d/g) || []).length;
   // 乱码：同一个字反复出现（如“一一一一”）

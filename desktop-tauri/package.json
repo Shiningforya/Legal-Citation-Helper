@@ -1,7 +1,7 @@
 {
   "name": "legal-citation-helper-tauri",
   "private": true,
-  "version": "3.4.0",
+  "version": "3.4.1",
   "description": "法学引注助手桌面版（Tauri，使用系统自带浏览器内核）",
   "scripts": {
     "dev": "tauri dev",

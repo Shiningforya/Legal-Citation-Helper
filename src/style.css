@@ -365,13 +365,11 @@ span.tag { cursor: default; }
 .doc-info { margin: 14px 20px 18px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); display: grid; gap: 6px; font-size: 14px; }
 .doc-name { display: flex; align-items: center; gap: 8px; word-break: break-all; }
 .doc-name svg.i { color: var(--accent); width: 18px; height: 18px; flex: none; }
-.row .n label.use { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font: 13px/1 var(--sans); color: var(--muted); padding-top: 6px; }
 .row.skip .t { color: var(--muted); }
 @media (max-width: 720px) {
   .bib-opts { padding-left: 16px; padding-right: 16px; }
   .doc-info { margin-left: 16px; margin-right: 16px; }
   .lib-tools { flex-wrap: wrap; gap: 10px; }
-  .row .n label.use { flex-direction: column; }
 }
 
 /* ---------- 3.2：脚注问题提示 ---------- */
@@ -379,7 +377,39 @@ span.tag { cursor: default; }
 .row.bad:hover { background: var(--red-soft); }
 .row.bad .t { color: var(--ink); }
 .bad-count { color: var(--red); font-weight: 600; }
-.only-issues { display: flex; align-items: center; gap: 8px; font-size: 13.5px; padding: 4px 8px 10px; cursor: pointer; }
+/* 批量结果：全选框与每条的复选框同在一列，序号在其右（手机上在其下） */
+.res-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 4px 8px 10px; font-size: 13.5px; }
+.res-tools label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.res-row { grid-template-columns: 76px minmax(0, 1fr); align-items: start; }
+.res-row .lead { display: flex; align-items: flex-start; gap: 8px; }
+.res-row .lead .chk { margin-top: 5px; }
+.res-row .lead .n, .res-row .lead .icon-n { flex: 1; min-width: 0; }
+.res-row .lead .icon-n { justify-items: end; }
+.res-row.sel, .res-row.sel:hover { background: var(--accent-soft); }
+.res-row.bad.sel, .res-row.bad.sel:hover { background: var(--accent-soft); }
+.res-row .use { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; padding: 5px 0; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.res-row .meta .badge { white-space: normal; text-align: left; }
+.res-row.err .lead .chk { margin-top: 2px; }
+/* 每条文献的操作按钮：单独一行，靠右对齐 */
+.acts { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 2px; margin-top: 2px; min-width: 0; }
+.lib-row .acts, .acts.auto { grid-column: auto; }
+.acts .btn.icon-x { margin-left: -4px; }
+.spin-badge { display: inline-flex; align-items: center; gap: 6px; }
+.spin-badge::before { content: ""; width: 11px; height: 11px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+/* 编辑弹窗 */
+.cf.editor { width: min(720px, 100%); max-height: min(820px, calc(100vh - 40px)); padding: 20px 0 18px; }
+.cf.editor > * { margin-left: 22px; margin-right: 22px; }
+.cf.editor h3 { color: var(--ink); }
+.ed-raw { padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font: 14px/1.6 var(--serif); color: var(--ink-2); max-height: 92px; overflow: auto; word-break: break-word; }
+.ed-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.ed-bar select { width: auto; max-width: 100%; }
+.ed-body { overflow: auto; min-height: 90px; flex: 1 1 auto; margin-left: 0 !important; margin-right: 0 !important; padding: 2px 22px; }
+.ed-body .form-grid { padding: 4px 0 6px; }
+.ed-body textarea { width: 100%; }
+.ed-prev { padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); font: 15px/1.75 var(--serif); word-break: break-word; max-height: 130px; overflow: auto; }
+.ed-notes { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-height: 76px; overflow: auto; }
+.ed-notes:empty { display: none; }
+.cf.editor .btns { flex-wrap: wrap; }
 .hint-box { grid-column: 2; margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 .5px var(--sep); display: grid; gap: 6px; }
 .hint-box .t { font: 15px/1.75 var(--serif); }
 .hint-box.miss { color: var(--muted); font-size: 13px; }
@@ -421,6 +451,21 @@ span.tag { cursor: default; }
 .upd-dlg progress::-webkit-progress-bar { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .upd-dlg progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
 .upd-dlg .btns { margin-top: 6px; flex-wrap: wrap; }
+/* 连接状态（AI 服务、WebDAV） */
+.link-cell { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.link-state { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.link-state strong { font-weight: 600; white-space: nowrap; }
+.link-sub { min-width: 0; word-break: break-word; flex: 1 1 200px; }
+.link-sub.err { color: var(--red); }
+.link-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; align-self: center; }
+.link-dot.on { background: var(--green); }
+.link-dot.bad { background: var(--red); }
+.link-dot.busy { background: var(--accent); animation: link-pulse 1s ease-in-out infinite; }
+@keyframes link-pulse { 50% { opacity: .25; } }
+.group input:disabled, .group select:disabled { opacity: .6; cursor: default; }
+#btAI::before, #qAI.ai-on::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+#btAI.ai-on::before, #qAI.ai-on::after { background: var(--green); }
+#btAI[disabled]::before { display: none; }
 .upd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 .upd-banner .icon-btn { width: 28px; height: 28px; font-size: 18px; }
 
@@ -448,3 +493,13 @@ span.tag { cursor: default; }
 .num-custom input.sm { width: 110px; height: 32px; padding: 4px 10px; font-size: 13px; border-radius: 9px; }
 .num-custom input.num-start { width: 64px; }
 .num-preview { font: 14px var(--serif); color: var(--ink-2); }
+
+@media (max-width: 720px) {
+  .res-row { grid-template-columns: 30px minmax(0, 1fr); }
+  .res-row .lead { flex-direction: column; gap: 2px; }
+  .res-row .lead .n { text-align: left; font-size: 13px; white-space: nowrap; }
+  .res-row .lead .icon-n { justify-items: start; }
+  .res-row .use { width: 100%; }
+  #resSelBar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #resSelBar > * { flex: none; }
+}
