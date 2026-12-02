@@ -54,7 +54,7 @@ function stripLead(s) {
   let m, lead = '';
   if ((m = s.match(/^(参见|又见|另见|详见|参看|参阅|见)\s*[：:]?\s*/)) && s.length > m[0].length + 1) {
     lead = { 详见: '参见', 参看: '参见', 参阅: '参见' }[m[1]] || m[1]; s = s.slice(m[0].length);
-  } else if ((m = s.match(/^(See also|Also see|See, e\.g\.,|See generally|See|Cf\.)\s+/i))) { lead = /also/i.test(m[1]) ? 'Also see' : 'See'; s = s.slice(m[0].length); }
+  } else if ((m = s.match(/^(See also|Also see|See, e\.g\.,|See generally|See,|See|Cf\.)\s+/i))) { lead = /also/i.test(m[1]) ? 'Also see' : 'See'; s = s.slice(m[0].length); }
   else if ((m = s.match(/^(Vgl\.|Siehe auch)\s+/))) { lead = m[1]; s = s.slice(m[0].length); }
   else if ((m = s.match(/^См\.\s*/))) { lead = 'См.'; s = s.slice(m[0].length); }
   return { lead, body: s };
@@ -283,7 +283,7 @@ function parseLegacyCN(s) {
       d.publisher = g.replace(/^[一-鿿]{2,5}[：:]\s*/, ''); d.year = yearOf(segs[i + 1]); i++; if (!kind) kind = 'book'; continue;
     }
     if ((m = g.match(/^(\d{4})\s*年\s*(修订|增订)?\s*自版$/))) { d.publisher = (m[2] || '') + '自版'; d.year = m[1]; kind = kind || 'book'; continue; }
-    if (/^(第.*页.*|第.*[章节编].*|[Pp]{1,2}\.?\s*\d.*|\d+\s*[-—–~]\s*\d+\s*页|\d+\s*页|案例\s*\d+|“.+?”条)$/.test(g)) { d.page = (d.page ? d.page + '，' : '') + g; continue; }
+    if (/^((?:尤其是|特别是|尤见)?第.*页.*|第.*[章节编].*|[Pp]{1,2}\.?\s*\d.*|\d+\s*[-—–~]\s*\d+\s*页|\d+\s*页|案例\s*\d+|“.+?”条)$/.test(g)) { d.page = (d.page ? d.page + '，' : '') + g; continue; }
     if ((m = g.match(/^(\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)$/)) && (kind === 'web' || d.site || kind === 'wechat')) { d.date = m[1]; continue; }
     if (!kind && !d.site && /(网|网站|官网|博客|栏目)$/.test(g)) { kind = 'web'; d.site = g; continue; }
     left.push(g);
@@ -653,8 +653,33 @@ function parseStructured(text) {
 /* ---------- 总入口：识别单条引注 ---------- */
 /** 去掉“DOI: 10.…”一类附注（手册不要求著录），以免被当作标题或出版社 */
 const dropDoi = s => String(s).replace(/[,，.。;；\s]*[［\[(（]?\bdoi\s*[:：]\s*10\.\d{4,9}\/[^\s,，;；。\]］)）]+[\]］)）]?/ig, '').trim() || String(s);
+/** “原初文献，转引自二手文献”：拆成两部分（第8条） */
+function splitFrom(s) {
+  const t = String(s || '');
+  const pm = t.match(/^(.+?)[，,。.\s]*[（(]\s*(?:转引自|转引于|轉引自)\s*[:：]?\s*(.+?)[）)]\s*[。.]?$/);
+  if (pm && pm[1].length > 5) return { head: pm[1], tail: stripEnd(pm[2]) };
+  const re = /转引自|转引于|轉引自|zitiert nach/g; let m;
+  while ((m = re.exec(t))) {
+    let depth = 0; for (const ch of t.slice(0, m.index)) { if (OPEN.includes(ch)) depth++; else if (CLOSE.includes(ch)) depth = Math.max(0, depth - 1); }
+    const head = t.slice(0, m.index).replace(/[，,。.;；\s]+$/, ''), tail = stripEnd(t.slice(m.index + m[0].length).replace(/^[\s:：]+/, ''));
+    if (!depth && head.length > 5 && tail.length > 3) return { head, tail };
+  }
+  return null;
+}
+/** 二手文献：能识别的按手册格式写，否则照原文 */
+function fromText(tail) {
+  let r = null; try { r = parseAny(tail); } catch (e) { r = null; }
+  if (r && r.conf !== 'low' && T.TYPES[r.type] && root.CiteParse.saneCite(r, tail)) return stripEnd(U.toPlain(T.formatCitation(r.type, Object.assign({}, r.data, { lead: '' }), T.DEFAULT_OPTS).text));
+  return tail;
+}
 function parseAny(text) {
   const st = parseStructured(text); if (st && st.length) return st[0];
+  text = String(text || '').replace(/《[^《》]{2,30}》/g, m => { const t = m.replace(/(?<=[\u4e00-\u9fff])[ \u00a0\u3000]+(?=[\u4e00-\u9fff])/g, ''); return t !== m && root.CiteParse.canonJournal(t).known ? t : m; });   // 期刊名中从 PDF 复制带来的空格
+  const sf = splitFrom(text);
+  if (sf) {
+    const r = parseAny(sf.head);
+    if (r && r.conf !== 'low' && T.TYPES[r.type]) { r.data.transfer = fromText(sf.tail); return r; }
+  }
   let s = dropDoi(clean(text));
   if (!s) return null;
   const { body: b1 } = stripNumber(s);
@@ -779,6 +804,7 @@ function fixText(input, opts) {
     // 再次引用
     rep(/^同上(?:书|文|引)?(?=[，,。]|$)/, '同上注', '前后紧邻的相同文献写“同上注”', '第13条');
     rep(/^(?:前引|前揭|同前引|前注|同前|参见前注|见前注)\s*(?:注\s*)?[\[［〔【(（]?\s*(\d+)\s*[\]］〕】)）]?\s*[，,]?/, (m, n) => '同前注' + U.refMark(+n, opts.noteStyle) + '，', '再次引用写作“同前注〔×〕”', '第13条');
+    s = s.replace(/^(同前注[^，。]*)，\s*(?=[。.]?$)/, '$1');   // 后面没有页码等内容时不留逗号
     rep(/同前注\s*[\[［【(（]\s*(\d+)\s*[\]］】)）]/g, (m, n) => '同前注' + U.refMark(+n, opts.noteStyle), '前注序号与编号样式保持一致', '第13条');
     // 标点
     const t = cnText(s.replace(/\u0005\d+\u0006/g, x => x));
@@ -869,7 +895,9 @@ function joinParts(parts) {
     let t = p.text;
     const last = i === parts.length - 1;
     const isZh = p.lang === 'zh' || p.lang === 'ja';
-    if (!last) {
+    if (!last && p.gid && p.gid === parts[i + 1].gid) {   // 同一条混合脚注中的各段：保留各自的句末标点
+      if (/[.)]$/.test(U.toPlain(t)) || (!isZh && /^[A-Za-z]/.test(U.toPlain(parts[i + 1].text)))) t += ' ';
+    } else if (!last) {
       t = t.replace(/(?:[。]|(?<!\b(?:al|ed|eds|Inc|Co|Ltd|v|No|p|cit|Ibid|op|Aufl|Hrsg|u\.a|S|dir|éd))\.)(\u0002?)$/, '$1');
       t = t.replace(/[\s]+$/, '') + (isZh ? '；' : '; ');
     }
@@ -899,21 +927,46 @@ function processBatch(text, opts) {
     }
     const n = opts.keepNum && num ? num : (opts.start || 1) + idx - 1;
     const parts = [];
+    const citePart = (parsed, raw, okey, over, pre) => {
+      const r = T.formatCitation(parsed.type, parsed.data, opts);
+      return { via: 'parse', parser: parsed.via, type: parsed.type, data: parsed.data, text: (pre || '') + r.text, pre: pre || '', lang: r.lang, warns: r.warns, notes: parsed.notes || [], raw, okey, over };
+    };
+    const manualPart = (over, raw, okey) => ({ via: 'fix', manual: true, text: over.text, lang: hasCJK(over.text) ? 'zh' : 'en', changes: [], notes: [], raw, okey, over });
+    let gid = 0;
+    /** 说明与引注混合：说明原样保留，引注逐条处理 */
+    const pushSegs = (segs, rootKey, rootOver) => {
+      gid++;
+      for (const g of segs) {
+        const src = g.kind === 'cite' ? g.src : g.text, o2 = (opts.overrides && opts.overrides.get(src)) || null;
+        let p;
+        if (o2 && o2.text != null) p = manualPart(o2, src, src);
+        else if (o2 && T.TYPES[o2.type]) p = citePart(o2, src, src, o2, root.CiteParse.tidyText(g.pre));
+        else if (g.kind === 'text') p = { via: 'text', text: root.CiteParse.tidyText(g.text), lang: hasCJK(g.text) ? 'zh' : 'en', changes: [], notes: [], raw: src, okey: src };
+        else {
+          const parsed = root.CiteParse.parseCite(src);
+          if (parsed) p = citePart(parsed, src, src, null, root.CiteParse.tidyText(g.pre));
+          else { const fx = fixText(src, opts); p = { via: 'fix', text: (g.pre || '') + fx.text, pre: g.pre || '', lang: hasCJK(fx.text) ? 'zh' : 'en', changes: fx.changes, notes: [], raw: src, okey: src }; }
+        }
+        if (g.open) p.text = stripEnd(p.text);
+        parts.push(Object.assign(p, { gid, rootKey, rootOver: rootOver || null }));
+      }
+    };
     for (const rp of rawParts) {
       // 采用的修改（手动编辑、AI、联网结果）：按原文查找；题录记录没有原文，按内容查找
       const okey = rp.raw || (rp.parsed ? '\u0005' + JSON.stringify([rp.parsed.type, rp.parsed.data]) : '');
       const over = (opts.overrides && okey && opts.overrides.get(okey)) || null;
       if (over && over.text != null) {   // 直接改写的文字
-        parts.push({ via: 'fix', manual: true, text: over.text, lang: hasCJK(over.text) ? 'zh' : 'en', changes: [], notes: [], raw: rp.raw, okey, over });
+        parts.push(manualPart(over, rp.raw, okey));
         continue;
       }
+      if (over && over.segs) { pushSegs(over.segs, okey, over); continue; }
       let parsed = over || rp.parsed || null;
       if (!parsed && mode === 'smart') parsed = parseAny(rp.raw);
-      const usable = parsed && (over || parsed.conf !== 'low') && T.TYPES[parsed.type];
-      if (usable) {
-        const r = T.formatCitation(parsed.type, parsed.data, opts);
-        parts.push({ via: 'parse', parser: parsed.via, type: parsed.type, data: parsed.data, text: r.text, lang: r.lang, warns: r.warns, notes: parsed.notes || [], raw: rp.raw, okey, over });
-      } else {
+      const usable = parsed && (over || (parsed.conf !== 'low' && (rp.parsed || root.CiteParse.saneCite(parsed, rp.raw)))) && T.TYPES[parsed.type];
+      const segs = !usable && mode === 'smart' && rp.raw ? root.CiteParse.segmentNote(rp.raw) : null;
+      if (segs) pushSegs(segs, okey);
+      else if (usable) parts.push(citePart(parsed, rp.raw, okey, over));
+      else {
         const fx = fixText(rp.raw, opts);
         parts.push({ via: 'fix', text: fx.text, lang: hasCJK(fx.text) ? 'zh' : 'en', changes: fx.changes, notes: parsed && parsed.conf === 'low' ? ['识别结果不完整，已改用保守校对：' + (parsed.leftovers || []).join('；')] : [], raw: rp.raw, okey, low: parsed && T.TYPES[parsed.type] ? { type: parsed.type, data: parsed.data } : null });
       }
@@ -930,7 +983,7 @@ function processBatch(text, opts) {
           const sc = shortCite(p.type, Object.assign({}, p.data), seen.get(k), opts, isIbid);
           if (sc) {
             p.full = p.text;
-            p.text = (p.data.lead && !isIbid && T.TYPES[p.type].lang === 'zh' ? p.data.lead : '') + sc;
+            p.text = (p.pre || '') + (p.data.lead && !isIbid && T.TYPES[p.type].lang === 'zh' ? p.data.lead : '') + sc;
             p.short = true; ibidApplied = ibidApplied || isIbid;
           }
         } else seen.set(k, n);
@@ -960,7 +1013,7 @@ function bibliography(entries, opts) {
   const by = opts.bibGroup || 'lang';
   const rows = entries.filter(e => T.TYPES[e.type]).map(e => {
     const t = T.TYPES[e.type];
-    const d = Object.assign({}, e.data, { lead: '', page: '', pin: '', note: '', transfer: '', loc: t.lang === 'zh' ? e.data.loc : '' });
+    const d = Object.assign({}, e.data, { lead: '', page: '', pin: '', note: '', intro: '', transfer: '', loc: t.lang === 'zh' ? e.data.loc : '' });
     if (t.cat === 'law') { d.article = ''; d.section = ''; }
     const r = T.formatCitation(e.type, d, opts);
     return { type: e.type, lang: t.lang, cat: t.cat, text: r.text, key: sortKey(e.type, e.data), year: yearOf(e.data.year || e.data.date || '') };
@@ -997,6 +1050,6 @@ function bibliography(entries, opts) {
   return out;
 }
 
-root.CiteParse = { findBook, splitNote, parseAny, parseGBT, parseLegacyCN, parseLaw, parseCase, parseEN, parseJP, parseStructured, fixText, processBatch, bibliography, shortCite, keyOf, splitTop, stripNumber, stripLead, dropDoi, guessSite, CAT_LABEL };
+root.CiteParse = { findBook, splitNote, parseAny, parseGBT, parseLegacyCN, parseLaw, parseCase, parseEN, parseJP, parseStructured, fixText, processBatch, bibliography, shortCite, keyOf, splitTop, stripNumber, stripLead, splitFrom, fromText, dropDoi, guessSite, CAT_LABEL };
 if (typeof module !== 'undefined' && module.exports) module.exports = { U: root.CiteUtil, P: root.CitePeople, T: root.CiteTypes, X: root.CiteParse };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -31,9 +31,10 @@ const F = {
   year: (l = '出版年份') => f('year', l, { w: 'third', ph: '如 2020' }),
   url: () => f('url', '网页链接', { w: 'full', ph: 'https://…' }),
   note: () => f('note', '补充说明', { w: 'full', ph: '置于引注之后的说明，如：该章系应松年撰写。', adv: true }),
+  intro: () => f('intro', '前置说明', { w: 'full', ph: '置于引注之前的说明，如：对前述观点的批评，', adv: true }),
   transfer: () => f('transfer', '转引自', { w: 'full', ph: '无法查阅原文献时，填写二手文献的完整信息（第8条）', adv: true }),
 };
-const withCommon = (lang, fields) => [F.lead(lang), ...fields, ...(lang === 'zh' ? [F.transfer()] : []), F.note()];
+const withCommon = (lang, fields) => [F.lead(lang), ...fields, F.transfer(), F.intro(), F.note()];
 
 /* ---------- 共用片段 ---------- */
 function cnAuthors(d, ctx, key = 'authors', roleKey = 'role') {
@@ -107,8 +108,9 @@ const verNum = s => { s = clean(s).replace(/^第\s*/, '').replace(/\s*版$/, '')
 
 function finishZH(body, d, ctx) {
   let s = stripEnd(body);
-  if (clean(d.transfer)) s += '，转引自' + stripEnd(cnText(d.transfer));
+  if (clean(d.transfer)) s += '，转引自' + stripEnd(U.hasCJK(d.transfer) ? cnText(d.transfer) : clean(d.transfer)).replace(/^转引自\s*/, '');
   if (d.lead && d.lead !== '参照') s = d.lead + s;
+  if (clean(d.intro)) s = clean(d.intro) + s;
   s += '。';
   if (clean(d.note)) { const n = cnText(d.note); s += /[。？！]$/.test(n) ? n : n + '。'; }
   return s;

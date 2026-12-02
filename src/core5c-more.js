@@ -116,6 +116,9 @@ function parseENMore(s0) {
   }
   // OSCOLA 出版信息：(3rd edn, OUP 2017)
   const pub = s.match(/^(.+?)\s+\((?:(\d+)(?:st|nd|rd|th|d)\s+ed(?:n|\.)?,?\s+)?([A-Z][^()]*?),?\s+(\d{4})\)(?:,?\s+(.+))?$/);
+  // 页码写在出版信息之前：…, UN Law on International Sales, at 15 (Springer-Verlag, 2009)
+  const at = pub && !pub[5] && pub[1].match(/^(.+?),?\s+(?:at|pp?\.)\s*(\d+(?:\s*[-–]\s*\d+)?)$/);
+  if (at) { pub[1] = at[1]; pub[5] = 'p. ' + at[2]; }
   if (pub && PUB.test(pub[3]) && (pub[2] || pub[5] || PUB_ABBR[pub[3]])) {
     const publisher = PUB_ABBR[pub[3]] || pub[3], notes = PUB_ABBR[pub[3]] ? [`出版社“${pub[3]}”已写为全称`] : [];
     const base = { edition: pub[2] || '', publisher, year: pub[4], page: enLoc(pub[5] || '') };

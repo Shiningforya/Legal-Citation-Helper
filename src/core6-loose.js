@@ -103,7 +103,7 @@ function looseCN(raw) {
   if (type === 'cn_book' && !d.publisher) notes.push('没有找到出版社，请补充');
   if (type === 'cn_article' && !d.journal) notes.push('没有找到期刊名称，请补充');
   if (type === 'cn_book' && d.translators && !/[［\[]/.test(d.authors || '')) notes.push('译著的外籍作者请补充国籍，如“[美]富勒”');
-  return { type, data: d, conf: 'mid', via: '自然语言拆解', notes };
+  return { type, data: d, conf: 'mid', via: '自然语言识别', notes };
 }
 
 /* ---------------- 自然语言拆解：英文 ---------------- */
@@ -130,7 +130,7 @@ function looseEN(raw) {
   if (!d.title) return null;
   if (kind === 'article') { d.first = d.page || ''; delete d.page; }
   const type = { article: 'en_article', web: 'en_web', book: 'en_book' }[kind || 'book'];
-  return { type, data: d, conf: 'mid', via: '自然语言拆解', notes: toks.length ? ['以下内容未能归入字段：' + toks.join('、')] : [] };
+  return { type, data: d, conf: 'mid', via: '自然语言识别', notes: toks.length ? ['以下内容未能归入字段：' + toks.join('、')] : [] };
 }
 
 /** 自然语言 / 任意文本 → 字段。先尝试严格识别，再做宽松拆解 */
@@ -146,7 +146,7 @@ function parseLoose(text) {
   // 规则识别结果不比自然语言拆解差时（如 Bluebook 图书缺出版社而置信度为中），仍用规则识别结果
   const score = r => (r && r.data ? Object.values(r.data).filter(v => String(v || '').trim()).length + (r.data.title && (r.data.authors || r.data.editors) ? 2 : 0) : -1);
   if (strict && strict.conf !== 'low' && score(strict) >= score(loose)) return strict;
-  if (loose) { loose.notes = ['按自然语言拆解推测，请核对各字段'].concat(loose.notes || []); return loose; }
+  if (loose) { loose.notes = ['按自然语言推测，请核对各字段'].concat(loose.notes || []); return loose; }
   return strict;
 }
 
@@ -270,7 +270,7 @@ function metaFromDoc(doc) {
 function typeCatalog() {
   return T.ORDER.map(id => {
     const t = T.TYPES[id];
-    const fs = t.fields.filter(f => f.k !== 'lead' && f.k !== 'note' && f.k !== 'transfer')
+    const fs = t.fields.filter(f => f.k !== 'lead' && f.k !== 'note' && f.k !== 'transfer' && f.k !== 'intro')
       .map(f => f.k + (f.kind === 'check' ? '[true/false]' : f.kind === 'select' ? '[' + f.opts.map(o => (Array.isArray(o) ? o[0] : o)).filter(Boolean).join('|') + ']' : '') + '=' + f.l.replace(/[（(].*?[)）]/g, ''));
     return `- ${id}｜${t.label}｜${fs.join('；')}`;
   }).join('\n');
@@ -324,7 +324,7 @@ function normalizeAI(obj) {
     d[p.key] = v;
   }
   if (/^\s*(doi\b|10\.\d{4,9}\/)/i.test(d.title || '')) delete d.title;   // DOI 不是标题
-  return { type: obj.type, data: d, conf: 'high', via: 'AI 拆解', notes: (obj.notes || []).map(String).filter(Boolean) };
+  return { type: obj.type, data: d, conf: 'high', via: 'AI 处理', notes: (obj.notes || []).map(String).filter(Boolean) };
 }
 
 Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, typeCatalog });

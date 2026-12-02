@@ -54,6 +54,12 @@ function finishLatin(body, d, lang) {
   let s = String(body).replace(/[\s,;]+$/, '');
   const lead = leadFor(d.lead, lang);
   if (lead) s = lead + ' ' + s;
+  const intro = clean(d.intro); if (intro) s = intro + (/[A-Za-z.,)]$/.test(intro) ? ' ' : '') + s;
+  const from = stripEnd(clean(d.transfer)).replace(/^(?:转引自|zitiert nach)\s*/i, '');
+  if (from) {   // 第8条“转引自”；德文用 zitiert nach
+    s += U.hasCJK(from) ? '，转引自' + cnText(from) + '。' : lang === 'de' ? ', zitiert nach ' + from : ', 转引自' + from;
+    if (U.hasCJK(from)) return s + (clean(d.note) ? clean(d.note) : '');
+  }
   if (!/[.?!]$/.test(U.toPlain(s))) s += '.';
   if (clean(d.note)) s += ' ' + clean(d.note);
   return s;
@@ -435,7 +441,8 @@ function jpAuthors(s) {
 }
 const jpPage = s => { s = clean(s).replace(/頁$/, ''); if (!s) return ''; return U.normRange(s) + '頁'; };
 function finishJA(body, d) {
-  let s = stripEnd(body);
+  let s = clean(d.intro) + stripEnd(body);
+  if (clean(d.transfer)) s += '，转引自' + stripEnd(clean(d.transfer)).replace(/^转引自\s*/, '');
   if (d.lead === '参照') s += '参照';
   s += '。';
   if (clean(d.note)) s += clean(d.note);

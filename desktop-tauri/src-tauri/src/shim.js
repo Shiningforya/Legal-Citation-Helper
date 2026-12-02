@@ -47,6 +47,7 @@
     openReleasePage: url => inv('open_release_page', { url }),
     // 应用内更新：download 下载并校验更新包（回调报告进度），install 安装并重启
     update: {
+      check: () => inv('update_check'),   // { version, notes, line }：没有新版本时 version 为空
       download: async onProgress => {
         const ev = window.__TAURI__ && window.__TAURI__.event;
         const off = ev ? await ev.listen('update-progress', e => onProgress(e.payload)) : () => {};

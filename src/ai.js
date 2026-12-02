@@ -43,7 +43,7 @@ async function post(url, headers, body) {
 }
 
 /* ---------- Anthropic Messages API ---------- */
-async function callAnthropic(cfg, content) {
+async function callAnthropic(cfg, content, sys, schema) {
   const url = cfg.base.replace(/\/+$/, '') + '/v1/messages';
   const model = cfg.model;
   const supportsFallback = /^claude-(opus-5-5|opus-5|sonnet-5-5|fable-5)/.test(model);
@@ -55,10 +55,10 @@ async function callAnthropic(cfg, content) {
   ];
   let last;
   for (const a of attempts) {
-    const body = { model, max_tokens: 8000, system: X.AI_SYSTEM(), messages: [{ role: 'user', content }] };
+    const body = { model, max_tokens: 8000, system: sys || X.AI_SYSTEM(), messages: [{ role: 'user', content }] };
     const oc = {};
     if (a.effort) oc.effort = 'low';
-    if (a.format) oc.format = { type: 'json_schema', schema: X.AI_SCHEMA() };
+    if (a.format) oc.format = { type: 'json_schema', schema: schema || X.AI_SCHEMA() };
     if (Object.keys(oc).length) body.output_config = oc;
     if (a.cache) body.cache_control = { type: 'ephemeral' };
     const headers = { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2026-10-21', 'anthropic-dangerous-direct-browser-access': 'true' };
@@ -66,7 +66,7 @@ async function callAnthropic(cfg, content) {
     const r = await post(url, headers, body);
     if (r.ok) {
       const j = r.json || {};
-      if (j.stop_reason === 'refusal') throw new AIError('模型拒绝处理这段内容（refusal）。请改用规则拆解或手动填写。');
+      if (j.stop_reason === 'refusal') throw new AIError('模型拒绝处理这段内容（refusal）。请改用规则处理或手动填写。');
       const txt = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
       if (!txt) throw new AIError('模型没有返回内容' + (j.stop_reason === 'max_tokens' ? '（输出被截断）' : ''));
       return txt;
@@ -78,7 +78,7 @@ async function callAnthropic(cfg, content) {
 }
 
 /* ---------- OpenAI 兼容接口 ---------- */
-async function callOpenAI(cfg, content) {
+async function callOpenAI(cfg, content, sys) {
   const url = cfg.base.replace(/\/+$/, '') + '/chat/completions';
   if (!cfg.model) throw new AIError('请在设置中填写模型名称');
   const headers = { 'content-type': 'application/json' };
@@ -87,7 +87,7 @@ async function callOpenAI(cfg, content) {
   const attempts = [{ json: true, temp: true }, { json: false, temp: true }, { json: false, temp: false }];
   let last;
   for (const a of attempts) {
-    const body = { model: cfg.model, messages: [{ role: 'system', content: X.AI_SYSTEM() }, { role: 'user', content: text }] };
+    const body = { model: cfg.model, messages: [{ role: 'system', content: sys || X.AI_SYSTEM() }, { role: 'user', content: text }] };
     if (a.temp) body.temperature = 0;
     if (a.json) body.response_format = { type: 'json_object' };
     const r = await post(url, headers, body);
@@ -102,14 +102,15 @@ async function callOpenAI(cfg, content) {
   throw new AIError(friendly(last.status, last.json || last.text));
 }
 
-async function callModel(cfg, content) {
+async function callModel(cfg, content, sys, schema, post) {
   const p = PROVIDERS[cfg.provider];
   if (!p) throw new AIError('请先在设置中选择 AI 服务商');
   const c = Object.assign({}, cfg, { base: cfg.base || p.base, model: cfg.model || p.model });
   if (p.proto === 'anthropic' && !c.key) throw new AIError('请先在设置中填写 API 密钥');
-  const txt = p.proto === 'anthropic' ? await callAnthropic(c, content) : await callOpenAI(c, content);
+  const txt = p.proto === 'anthropic' ? await callAnthropic(c, content, sys, schema) : await callOpenAI(c, content, sys);
   let obj;
   try { obj = X.extractJSON(txt); } catch (e) { throw new AIError('AI 返回的内容无法解析为 JSON，请重试'); }
+  if (post) return post(obj);
   try { return X.normalizeAI(obj); } catch (e) { throw new AIError(e.message); }
 }
 
@@ -119,6 +120,16 @@ function parseText(cfg, text, hint) {
   if (hint) msg += '\n\n（规则程序的初步识别，可能有误，仅供参考：' + JSON.stringify({ type: hint.type, fields: hint.data }) + '）';
   return callModel(cfg, msg);
 }
+const SEG_SYSTEM = `你是法学脚注整理助手。用户给出一条脚注，其中可能既有说明性文字，又有一条或几条文献引注。任务：按原文顺序把它切成若干段，区分“说明”和“引注”。
+规则：
+1. kind 为 "text"：说明、评论、解释等文字。kind 为 "cite"：一条文献引注（一段只含一个文献）。
+2. 引注前的引导语（如“关于这一问题，参见”“转引自”“类似的研究还有”“See”）放在该段的 pre；没有则为空字符串。
+3. pre 与 text 必须逐字照抄原文，不得改写、翻译、增删任何文字；各段的 pre 与 text 依次相连应等于原文。
+4. 不确定是不是引注的，归入 text。
+只输出 JSON：{"segments":[{"kind":"text|cite","pre":"","text":""}]}`;
+const SEG_SCHEMA = { type: 'object', additionalProperties: false, required: ['segments'], properties: { segments: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['kind', 'pre', 'text'], properties: { kind: { type: 'string', enum: ['text', 'cite'] }, pre: { type: 'string' }, text: { type: 'string' } } } } } };
+/** 把混合脚注切成说明与引注；与原文对不上时返回 null */
+function segment(cfg, text) { return callModel(cfg, '脚注原文：\n' + text, SEG_SYSTEM, SEG_SCHEMA, obj => X.checkSegments(text, obj && obj.segments)); }
 /** 文献文件 → 字段 */
 function parseDoc(cfg, doc, hint) {
   const parts = ['下面是一份文献文件的内容，请识别这份文献本身的著录信息（不是它引用的其他文献）。', '文件名：' + doc.name];
@@ -144,5 +155,5 @@ async function test(cfg) {
   return r;
 }
 
-root.CiteAI = { PROVIDERS, parseText, parseDoc, test, AIError };
+root.CiteAI = { PROVIDERS, segment, parseText, parseDoc, test, AIError };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

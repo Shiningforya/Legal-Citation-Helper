@@ -114,7 +114,7 @@ function parseCNGeneric(s0) {
   const pm = rest.match(PUBLISHER_RE);
   if (pm) {
     let m;
-    d.publisher = pm[1].replace(/^(北京|上海|天津|重庆|广州|武汉|南京|杭州|长春|成都|西安)\s*[:：]?\s*/, '');
+    d.publisher = pm[1].replace(/^(北京|上海|天津|重庆|广州|武汉|南京|杭州|长春|成都|西安)\s*[:：]\s*/, '');
     d.year = (rest.match(/((?:19|20)\d{2})/) || [])[1] || apaYear;
     if ((m = rest.match(/第\s*([\d一二三四五六七八九十]+)\s*版|([\d一二三四五六七八九十]+)\s*版(?!社)|(修订版|增订版)/))) d.edition = m[3] || '第' + (m[1] || m[2]) + '版';
     if ((m = rest.match(/第\s*([\d\-–—～~、,，\s]+?)\s*页/)) || (m = rest.match(/[:：]\s*(\d+(?:\s*[-–—～~]\s*\d+)?)\s*$/)) || (m = rest.match(/[Pp]{1,2}\.?\s*(\d+(?:\s*[-–—～~]\s*\d+)?)/))) d.page = m[1].trim();

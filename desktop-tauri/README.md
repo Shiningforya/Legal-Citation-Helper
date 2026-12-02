@@ -22,7 +22,7 @@ npm run build:mac                      # 生成 dist/法学引注助手-版本-m
 
 ## 应用内更新
 
-程序从发布页的 `latest.json` 获取新版本，更新包的签名用 `tauri.conf.json` 中的公钥校验。签名只在 GitHub Actions 中进行（`tauri.release.conf.json`，私钥与密码存放在仓库的 Secrets 中），本机打包不需要私钥。每次更新都要提高版本号。
+程序同时询问 Gitee 发行版、GitHub Pages、GitHub 发布页上的 `latest.json`，从较快的线路下载，更新包的签名用 `tauri.conf.json` 中的公钥校验。签名只在 GitHub Actions 中进行（`tauri.release.conf.json`，私钥与密码存放在仓库的 Secrets 中），本机打包不需要私钥。每次更新都要提高版本号。
 
 ## 开发自检
 

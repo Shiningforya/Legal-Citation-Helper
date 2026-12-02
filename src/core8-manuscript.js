@@ -97,6 +97,7 @@ function missing(p) {
 }
 /** 看起来像文献引注（而非说明性文字） */
 function looksCited(t) {
+  if (root.CiteParse.isProse(t)) return false;
   return /《|〈|“[^”]{2,}”\s*[，,]\s*载|载于?《|\bv\.\s|https?:\/\/|出版社|\b(19|20)\d{2}\b.*\d+\s*\(|Law Review|L\.\s?Rev|Journal/i.test(t);
 }
 /** 从无法识别的引注中取出作者与标题，供联网查找 */
@@ -118,6 +119,7 @@ function noteIssues(item) {
   const add = (lv, m, r) => { if (!out.some(x => x.m === m)) out.push({ lv, m, r: r || '' }); };
   for (const p of item.parts || []) {
     const raw = String(p.raw || '').trim();
+    if (p.via === 'text') continue;   // 说明文字
     if (p.via === 'parse') {
       if (p.short) continue;
       if (p.over && (p.over.added || []).length) add('warn', 'AI 补充，原文没有：' + p.over.added.map(x => x.label + '“' + x.v + '”').join('、') + '，请核对');

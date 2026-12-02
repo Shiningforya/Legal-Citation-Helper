@@ -485,21 +485,22 @@ async fn ocr_image(request: tauri::ipc::Request<'_>) -> Result<Vec<ocr::OcrLine>
     tauri::async_runtime::spawn_blocking(move || ocr::recognize(&bytes)).await.map_err(|e| e.to_string())?
 }
 
-/// 在浏览器中打开本项目的 GitHub 页面（检查更新用；只允许这个地址）
+/// 在浏览器中打开本项目的发布页（检查更新用；只允许这几个地址）
 #[tauri::command]
 fn open_release_page(url: String) -> String {
-    if !url.starts_with("https://github.com/Shiningforya/Legal-Citation-Helper/") { return "地址不受支持".into(); }
+    const OK: &[&str] = &["https://github.com/Shiningforya/Legal-Citation-Helper/", "https://gitee.com/Shiningforya/Legal-Citation-Helper/", "https://shiningforya.github.io/Legal-Citation-Helper/"];
+    if !OK.iter().any(|p| url.starts_with(p)) { return "地址不受支持".into(); }
     tauri_plugin_opener::open_url(url, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default()
 }
 
 /* ---------------- 应用内更新 ----------------
- * 版本文件 latest.json 与更新包都在 GitHub 发布页；更新包的签名由 tauri.conf.json 中的公钥校验，不符则拒绝安装。 */
+ * 版本文件 latest.json 与更新包在 Gitee、GitHub Pages、GitHub 发布页各有一份，自动用较快的线路；更新包的签名由 tauri.conf.json 中的公钥校验，不符则拒绝安装。 */
 struct PendingUpdate(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
 
 fn update_error(e: tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error as E;
     match e {
-        E::Reqwest(_) | E::Network(_) => "无法从 GitHub 下载，请检查网络后重试".into(),
+        E::Reqwest(_) | E::Network(_) => "网络连接失败，请检查网络后重试".into(),
         E::ReleaseNotFound | E::TargetNotFound(_) | E::TargetsNotFound(_) => "没有找到适用于这台电脑的更新包".into(),
         E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => "更新包校验未通过，已停止更新".into(),
         E::PreviousAppNotRestored(p) => format!("更新失败，原来的程序暂存在 {}，请重新下载安装", p.display()),
@@ -508,9 +509,85 @@ fn update_error(e: tauri_plugin_updater::Error) -> String {
     }
 }
 
+/// 更新线路：(名称, 版本文件, 更新包所在目录, 是否不走代理)。各线路的文件相同，都由内置公钥校验
+const UPDATE_LINES: &[(&str, &str, &str, bool)] = &[
+    ("gitee", "https://gitee.com/Shiningforya/Legal-Citation-Helper/releases/download/latest/latest.json", "https://gitee.com/Shiningforya/Legal-Citation-Helper/releases/download/v{v}/", true),
+    ("pages", "https://shiningforya.github.io/Legal-Citation-Helper/latest.json", "https://shiningforya.github.io/Legal-Citation-Helper/", false),
+    ("github", "https://github.com/Shiningforya/Legal-Citation-Helper/releases/latest/download/latest.json", "https://github.com/Shiningforya/Legal-Citation-Helper/releases/download/v{v}/", false),
+];
+type Update = tauri_plugin_updater::Update;
+
+async fn check_line(app: AppHandle, line: usize) -> Result<Option<Update>, String> {
+    use std::time::Duration;
+    use tauri_plugin_updater::UpdaterExt;
+    let (_, latest, _, direct) = UPDATE_LINES[line];
+    let mut b = app
+        .updater_builder()
+        .timeout(Duration::from_secs(10))
+        .configure_client(|c| c.connect_timeout(Duration::from_secs(8)).read_timeout(Duration::from_secs(20)))
+        .endpoints(vec![latest.parse().map_err(|_| "地址不正确".to_string())?])
+        .map_err(update_error)?;
+    if direct {
+        b = b.no_proxy();
+    }
+    let found = b.build().map_err(update_error)?.check().await.map_err(update_error)?;
+    Ok(found.map(|mut u| {
+        u.timeout = None;   // 10 秒只用于查询，下载另有超时
+        u
+    }))
+}
+
+/// 同时询问各条线路；第一条有回复后再等 1.2 秒，按回复先后返回（None 表示没有新版本）
+async fn race_lines(app: &AppHandle) -> Result<Vec<(usize, Option<Update>)>, String> {
+    use std::time::Duration;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    for line in 0..UPDATE_LINES.len() {
+        let (tx, app) = (tx.clone(), app.clone());
+        tauri::async_runtime::spawn(async move {
+            let r = check_line(app, line).await;
+            let _ = tx.send((line, r));
+        });
+    }
+    drop(tx);
+    let (mut got, mut err) = (Vec::new(), String::from("连接超时"));
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while let Ok(Some((line, r))) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        match r {
+            Ok(u) => {
+                if got.is_empty() {
+                    deadline = tokio::time::Instant::now() + Duration::from_millis(1200);
+                }
+                got.push((line, u));
+            }
+            Err(e) => err = e,
+        }
+    }
+    if got.is_empty() { Err(err) } else { Ok(got) }
+}
+
+fn ver_key(v: &str) -> Vec<u64> {
+    v.trim_start_matches('v').split(['.', '-', '+']).take(3).map(|x| x.parse().unwrap_or(0)).collect()
+}
+/// 各线路中最新的版本，以及有这个版本的线路（按回复先后）
+fn newest(got: &[(usize, Option<Update>)]) -> Option<(&Update, Vec<usize>)> {
+    let best = got.iter().filter_map(|(_, u)| u.as_ref()).max_by_key(|u| ver_key(&u.version))?;
+    Some((best, got.iter().filter(|(_, u)| u.as_ref().is_some_and(|u| u.version == best.version)).map(|(l, _)| *l).collect()))
+}
+
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Value, String> {
+    let got = race_lines(&app).await?;
+    Ok(match newest(&got) {
+        Some((u, lines)) => serde_json::json!({ "version": u.version, "notes": u.body, "line": UPDATE_LINES[lines[0]].0 }),
+        None => serde_json::json!({ "version": null, "line": UPDATE_LINES[got[0].0].0 }),
+    })
+}
+
 #[tauri::command]
 async fn update_download(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<String, String> {
-    use tauri_plugin_updater::UpdaterExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
     // 直接从磁盘映像中运行，或被系统放在只读的临时位置运行时，无法替换自身
     #[cfg(target_os = "macos")]
     if let Ok(p) = std::env::current_exe() {
@@ -519,29 +596,64 @@ async fn update_download(app: AppHandle, pending: State<'_, PendingUpdate>) -> R
             return Err("请先把程序拖到“应用程序”文件夹，重新打开后再更新".into());
         }
     }
-    let updater = app
-        .updater_builder()
-        .configure_client(|c| c.connect_timeout(std::time::Duration::from_secs(20)).read_timeout(std::time::Duration::from_secs(40)))
-        .build()
-        .map_err(update_error)?;
-    let Some(update) = updater.check().await.map_err(update_error)? else {
-        return Err("更新包还没有发布完成，请稍后再试".into());
-    };
-    let mut got = 0usize;
-    let handle = app.clone();
-    let bytes = update
-        .download(
+    let got = race_lines(&app).await?;
+    let Some((best, mut order)) = newest(&got) else { return Err("更新包还没有发布完成，请稍后再试".into()) };
+    for l in 0..UPDATE_LINES.len() {
+        if !order.contains(&l) {
+            order.push(l);   // 没有及时回复的线路放在最后
+        }
+    }
+    let file = best.download_url.path_segments().and_then(|mut s| s.next_back()).unwrap_or_default().to_string();
+    let mut err = String::new();
+    for (k, &l) in order.iter().enumerate() {
+        let (name, _, base, direct) = UPDATE_LINES[l];
+        let mut update = got.iter().find(|(x, u)| *x == l && u.is_some()).and_then(|(_, u)| u.clone()).unwrap_or_else(|| best.clone());
+        update.version = best.version.clone();
+        update.signature = best.signature.clone();
+        update.no_proxy = direct;
+        let Ok(url) = format!("{}{}", base.replace("{v}", &best.version), file).parse() else { continue };
+        update.download_url = url;
+        let count = Arc::new(AtomicUsize::new(0));
+        let (c, handle) = (count.clone(), app.clone());
+        let _ = app.emit("update-progress", serde_json::json!({ "got": 0, "total": 0, "line": name }));
+        let task = update.download(
             move |n, total| {
-                got += n;
-                let _ = handle.emit("update-progress", serde_json::json!({ "got": got, "total": total.unwrap_or(0) }));
+                let g = c.fetch_add(n, Ordering::Relaxed) + n;
+                let _ = handle.emit("update-progress", serde_json::json!({ "got": g, "total": total.unwrap_or(0), "line": name }));
             },
             || {},
-        )
-        .await
-        .map_err(update_error)?;
-    let version = update.version.clone();
-    *pending.0.lock().unwrap() = Some((update, bytes));
-    Ok(version)
+        );
+        // 12 秒内不到 120 KB 就换下一条线路；最后一条只受读取超时限制
+        let last = k + 1 == order.len();
+        let watch = async {
+            let mut before = 0;
+            loop {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                let now = count.load(Ordering::Relaxed);
+                if !last && now - before < 120_000 {
+                    return;
+                }
+                before = now;
+            }
+        };
+        let res = tokio::select! {
+            r = task => r.map_err(update_error),
+            _ = watch => Err("下载太慢".to_string()),
+        };
+        match res {
+            Ok(bytes) => {
+                let version = update.version.clone();
+                *pending.0.lock().unwrap() = Some((update, bytes));
+                return Ok(version);
+            }
+            Err(e) => {
+                if err.is_empty() || e.contains("校验") {
+                    err = e;
+                }
+            }
+        }
+    }
+    Err(err)
 }
 
 #[tauri::command]
@@ -746,6 +858,7 @@ fn main() {
                 .initialization_script(&script);
             #[cfg(target_os = "macos")]
             let builder = builder
+                .accept_first_mouse(true)   // 从其他程序切回来时，第一次点击就生效
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true)
                 .traffic_light_position(tauri::LogicalPosition::new(18.0, 22.0));
@@ -784,7 +897,7 @@ fn main() {
             store_set, secret_set, secret_migrate, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
             open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
             note_create, note_write, note_read, dav_upload, dav_download, file_stat,
-            libdata_read, libdata_write, libdata_conflicts, open_release_page, update_download, update_install, ocr_image, smoke_progress
+            libdata_read, libdata_write, libdata_conflicts, open_release_page, update_check, update_download, update_install, ocr_image, smoke_progress
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");
