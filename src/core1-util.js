@@ -172,13 +172,20 @@ function normRange(s) {
   return String(s).replace(/(\d[a-z]?)\s*(?:[–—―－~～\-]+|至|到)\s*(?=\d)/g, '$1-')
     .replace(/\b(\d+)-(\d+)\b/g, (m, a, b) => (b.length < a.length && +(a.slice(0, a.length - b.length) + b) > +a ? a + '-' + a.slice(0, a.length - b.length) + b : m));
 }
+/** “83-103+206”：分出转页部分，返回 { page, extra }；没有时 extra 为空 */
+function splitPlusPages(s) {
+  const m = String(s == null ? '' : s).match(/^(.*?\d\s*页?)\s*[+＋]\s*第?\s*(\d+(?:\s*[-–—~～]\s*\d+)?(?:\s*[+＋、,，]\s*\d+(?:\s*[-–—~～]\s*\d+)?)*)\s*页?\s*$/);
+  if (!m) return { page: s, extra: '' };
+  return { page: m[1].trim() + (/^第/.test(m[1]) && !/页$/.test(m[1]) ? '页' : ''), extra: m[2].replace(/\s+/g, '').replace(/[+＋,，]/g, '、') };
+}
+const plusNote = extra => `原文还有第${extra}页（“+${extra}”），可能是转页，或英文摘要、参考文献所在页，默认没有写入；需要时请自行补上`;
 function pagesCN(s) {
   s = clean(s); if (!s) return '';
   let t = s.replace(/^[,，、]\s*/, '');
   let core = t.replace(/页\s*[、，,]\s*第/g, '、')
     .replace(/^第\s*/, '').replace(/\s*页$/, '')
     .replace(/^(?:pp?\.|P{1,2}\.?|页码?[:：]?)\s*/i, '');
-  core = normRange(core).replace(/\s*[,，、;；]\s*/g, '、').replace(/\s+/g, '');
+  core = normRange(core).replace(/\s*页?\s*[,，、;；+＋]\s*第?\s*/g, '、').replace(/\s+/g, '');   // “83-103+206”按不连续的页码处理（第48条）
   if (/^\d+[ab]?(?:[\-、]\d+[ab]?)*$/.test(core)) {
     core = core.replace(/(^|、)(\d+)、(\d+)(?=$|、)/g, (m, pre, a, b) => (+b === +a + 1 ? pre + a + '-' + b : m));
     return '第' + core + '页';
@@ -333,7 +340,7 @@ function diffChars(a, b) {
 root.CiteUtil = {
   I0, I1, S0, S1, ital, sup, toPlain, toHTML, escHTML, hasCJK, clean, cnToInt, CNNUM, toRoman,
   parseDate, cnDate, enDate, frDate, itDate, dotDate, isoDate, jpDate, yearOf, EN_MONTHS,
-  cnText, cnTitle, stripBook, stripQuote, stripEnd, normRange, pagesCN, pagesEN,
+  splitPlusPages, plusNote, cnText, cnTitle, stripBook, stripQuote, stripEnd, normRange, pagesCN, pagesEN,
   parseEdition, ordinal, edCN, edEN, edFR, edDE, edIT, edRU, volCN,
   titleCase, expandJournal, JOURNAL_ABBR, circled, noteMark, refMark, diffChars,
 };

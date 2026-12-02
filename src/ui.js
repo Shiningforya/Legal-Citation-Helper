@@ -48,7 +48,7 @@ const FMT_SETTINGS = [
   { k: 'transferSep', l: '“转引自”前的标点', opts: [['。', '句号'], ['，', '逗号']] },
   { k: 'ibid', l: '紧邻相同文献写“同上注 / Ibid.”', check: true },
 ];
-const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle: 'title', ibid: true, cnKeep: '2', enKeep: '1', aiProvider: '', aiBase: '', aiModel: '', aiRemember: false, aiOn: null,
+const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle: 'title', ibid: true, cnKeep: '2', enKeep: '1', aiProvider: '', aiBase: '', aiModel: '', aiRemember: false, aiOn: null, aiThink: false, aiPrice: {},
   theme: '', btMode: 'smart', btRecite: false, btKeepNum: true, btStart: 1, btAI: false, fAI: false, bibGroup: 'lang', bibSort: 'name', bibNum: 'none', bibRestart: '0', bibHead: 'plain', bibNumFmt: '[#]', bibNumDigits: 'arabic', bibNumStart: 1,
   onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记',
   updateCheck: !!D, libInFolder: false, davOn: false, davLink: null, davServer: '', davUser: '', davFolder: '法学引注助手', davEntries: true, davNotes: true, davFiles: false, davSettings: false, davAuto: 'off' });
@@ -78,11 +78,12 @@ function aiKey() { if (D) return D.getSecret('aikey'); return S.aiRemember ? sto
 function setAiKey(v) { if (D) { D.setSecret('aikey', v); return; } if (S.aiRemember) { store.set('aikey', v); } else { store.del('aikey'); sess.set('aikey', v); } }
 function aiCfg() {
   const p = AI.PROVIDERS[S.aiProvider] || { base: '', model: '' };
-  return { provider: S.aiProvider, key: aiKey(), base: S.aiBase || p.base, model: S.aiModel || p.model };
+  return { provider: S.aiProvider, key: aiKey(), base: S.aiBase || p.base, model: S.aiModel || p.model, think: !!S.aiThink };
 }
 /** AI 可用：设置中已连接，且密钥等齐全 */
 const aiReady = () => S.aiOn === true && aiFilled();
 function aiFilled() { const c = aiCfg(); if (!AI.PROVIDERS[c.provider]) return false; return !!(c.model && (c.key || c.provider === 'custom' || (D && D.secretPending && D.secretPending('aikey')))); }
+if (AI.retired(S.aiProvider, S.aiModel)) { S.aiModel = ''; store.set('settings', S); }   // 已下线的模型改用现在的默认模型
 // 3.4.1 起改为手动连接；旧版已填好的视为已连接
 if (S.aiOn == null) { S.aiOn = aiFilled(); store.set('settings', S); }
 if (S.davLink == null) { S.davLink = !!(S.davOn && S.davServer && S.davUser); store.set('settings', S); }
@@ -104,6 +105,61 @@ function onSettingChange(k) {
   if (k === 'theme') applyTheme(S.theme);
   if ((k === 'fAI' || k === 'btAI') && S[k] && !aiReady()) toast('请在“AI 服务”中完成配置');
   refreshAll();
+}
+/* ---------- AI 用量（只记数字，不记内容；仅供参考） ---------- */
+const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const usageAll = () => store.get('aiUsage', { total: {}, days: {} });
+const addUse = (o, k, x) => { const r = o[k] = o[k] || { n: 0, none: 0, in: 0, hit: 0, out: 0 }; r.n++; if (x.in == null) r.none++; else { r.in += x.in; r.hit += x.hit; r.out += x.out; } };
+AI.onUsage = x => {
+  const all = usageAll(), k = x.provider + '|' + x.model, d = dayKey();
+  addUse(all.total, k, x); addUse(all.days[d] = all.days[d] || {}, k, x);
+  const keep = Object.keys(all.days).sort().slice(-62); for (const y of Object.keys(all.days)) if (!keep.includes(y)) delete all.days[y];
+  store.set('aiUsage', all);
+};
+/** 合计：scope 为 day / month / total；返回 { n, none, in, hit, out, cost: { '¥': x }, part }（part：有模型没有填单价） */
+function usageSum(scope) {
+  const all = usageAll(), sets = scope === 'total' ? [all.total] : scope === 'day' ? [all.days[dayKey()] || {}] : Object.entries(all.days).filter(([d]) => d.startsWith(dayKey().slice(0, 7))).map(x => x[1]);
+  const r = { n: 0, none: 0, in: 0, hit: 0, out: 0, cost: {}, part: false };
+  for (const o of sets) for (const [k, x] of Object.entries(o)) {
+    for (const f of ['n', 'none', 'in', 'hit', 'out']) r[f] += x[f];
+    const c = costOf(k, x); if (c) r.cost[c.cur] = (r.cost[c.cur] || 0) + c.v; else if (x.in + x.out) r.part = true;
+  }
+  return r;
+}
+const num = v => { const n = parseFloat(v); return isFinite(n) && n >= 0 ? n : null; };
+/** 按填写的单价计算；没有填则返回 null */
+function costOf(k, x) {
+  const p = (S.aiPrice || {})[k]; if (!p) return null;
+  const pin = num(p.in), pout = num(p.out), phit = num(p.hit); if (pin == null && pout == null) return null;
+  return { cur: p.cur || '¥', v: ((x.in - x.hit) * (pin || 0) + x.hit * (phit == null ? pin || 0 : phit) + x.out * (pout || 0)) / 1e6 };
+}
+const tok = n => (n >= 10000 ? (n / 10000).toFixed(n >= 1e6 ? 0 : 1) + ' 万' : String(Math.round(n)));
+const money = c => Object.entries(c).map(([cur, v]) => `约 ${cur}${v < 0.01 && v > 0 ? '<0.01' : v.toFixed(2)}`).join(' + ');
+const usageText = r => (r.n ? `${r.n} 次请求 · 输入 ${tok(r.in)}${r.hit ? `（缓存命中 ${tok(r.hit)}）` : ''} · 输出 ${tok(r.out)} token` + (Object.keys(r.cost).length ? ` · ${money(r.cost)}${r.part ? '（部分模型没有填单价）' : ''}` : '') + (r.none ? ` · 其中 ${r.none} 次服务商未提供用量` : '') : '没有记录');
+/** 处理 n 条大约需要的 token：有记录的按这个模型的平均值，没有的按说明文字的长度估计 */
+function estimateTokens(n) {
+  const c = aiCfg(), x = usageAll().total[c.provider + '|' + c.model];
+  if (x && x.n - x.none >= 5) { const m = x.n - x.none; return { in: x.in / m * n, hit: x.hit / m * n, out: x.out / m * n, rough: false }; }
+  const sys = X.AI_SYSTEM(), zh = (sys.match(/[一-鿿]/g) || []).length, per = zh * 0.7 + (sys.length - zh) * 0.3 + 150;
+  return { in: per * n, hit: 0, out: (S.aiThink ? 1200 : 220) * n, rough: true };
+}
+/** 调用较多时先提示 */
+async function confirmMany(n, what) {
+  if (n <= 30) return true;
+  const e = estimateTokens(n), c = aiCfg(), cost = costOf(c.provider + '|' + c.model, e), d = usageSum('day'), t = usageSum('total');
+  return await choose(`将逐条调用 AI 处理 ${n} ${what}`, `调用较多，可能花费较多 token。预计约 ${tok(e.in + e.out)} token${cost ? `，${money({ [cost.cur]: cost.v })}` : ''}${e.rough ? '（粗略估计）' : '（按以往平均估计）'}${S.aiThink ? '；已开启思考模式，会更多' : ''}。今日已用 ${tok(d.in + d.out)} token，累计 ${tok(t.in + t.out)} token。以上仅供参考，以服务商账单为准。`, [['', '取消'], ['go', '继续处理']]) === 'go';
+}
+function usageSettings() {
+  const c = aiCfg(), k = c.provider + '|' + c.model, pr = Object.assign({ cur: /openai|anthropic/.test(c.provider) ? '$' : '¥' }, (S.aiPrice || {})[k]);
+  const rows = [['day', '今日'], ['month', '本月'], ['total', '累计']].map(([sc, l]) => el('div', { class: 'cell' }, el('span', { class: 'lab' }, l), el('span', { class: 'grow small', 'data-usage': sc, text: usageText(usageSum(sc)) })));
+  const refresh = () => $$('[data-usage]').forEach(x => { x.textContent = usageText(usageSum(x.dataset.usage)); });
+  const set = (f, v) => { S.aiPrice = Object.assign({}, S.aiPrice, { [k]: Object.assign({}, pr, { [f]: v }) }); pr[f] = v; saveSet(true); refresh(); };
+  const inp = (f, ph) => { const i = el('input', { type: 'number', min: 0, step: 'any', class: 'sm', placeholder: ph, 'aria-label': ph, oninput: e => set(f, e.target.value) }); i.value = pr[f] == null ? '' : pr[f]; return el('label', { class: 'price' }, el('span', {}, ph), i); };
+  return [el('div', { class: 'group-title', text: '用量（仅供参考）' }), el('div', { class: 'group' }, ...rows,
+    c.model ? el('div', { class: 'cell col' }, el('span', { class: 'lab', text: `单价（可不填）：${c.model}，每百万 token` }), el('div', { class: 'prices' }, inp('in', '输入'), inp('hit', '缓存命中的输入'), inp('out', '输出'),
+      el('label', { class: 'price' }, el('span', {}, '币种'), el('select', { class: 'sm', onchange: e => set('cur', e.target.value) }, ['¥', '$'].map(x => el('option', { value: x, selected: pr.cur === x }, x)))))) : null,
+    el('div', { class: 'cell' }, el('span', { class: 'grow small muted' }, '清零后从头记录'), el('button', { class: 'btn sm', onclick: async () => { if (await ask('清零 AI 用量记录？')) { store.set('aiUsage', { total: {}, days: {} }); renderSettings(); } } }, '清零'))),
+    el('p', { class: 'group-note', text: '按服务商返回的 token 数记录，只记数字，不记内容，保存在本机。不填单价时只显示 token；填了才按当前单价估算开销（不分时段、不含优惠）。仅供参考，以服务商账单为准。' })];
 }
 /** 连接状态与“连接 / 测试连接 / 断开连接”按钮（AI 服务、WebDAV 共用） */
 let linkMsg = null;   // 刚连接成功时显示的说明
@@ -153,6 +209,7 @@ function renderSettings() {
         el('div', { class: 'cell' }, el('span', { class: 'lab' }, 'API 密钥'), el('div', { class: 'grow', style: 'display:flex;gap:6px' }, keyIn, show)),
         el('div', { class: 'cell' }, el('span', { class: 'lab' }, '模型'), el('div', { class: 'grow' }, modelIn, el('datalist', { id: 'aiModels' }, p.models.map(m => el('option', { value: m }))))),
         el('div', { class: 'cell' }, el('span', { class: 'lab' }, '接口地址'), el('div', { class: 'grow' }, baseIn)));
+      if (p.think) rows.push(el('label', { class: 'cell' }, el('span', { class: 'grow' }, '思考模式', el('small', { class: 'muted', style: 'display:block' }, '默认关闭。开启后更慢、更费 token' + (p.always && p.always(aiCfg().model) ? '；这个模型不能完全关闭思考，关闭时使用最低强度' : ''))), el('input', { type: 'checkbox', class: 'switch', checked: !!S.aiThink, onchange: e => { S.aiThink = e.target.checked; saveSet(true); } })));
       if (!D) rows.push(el('label', { class: 'cell' }, el('span', { class: 'grow' }, '在本浏览器中记住密钥'), el('input', { type: 'checkbox', class: 'switch', checked: !!S.aiRemember, onchange: e => { const k = aiKey(); S.aiRemember = e.target.checked; saveSet(); setAiKey(k); } })));
       rows.push(linkCell({
         on, name: () => [p.label, aiCfg().model].filter(Boolean).join(' · '),
@@ -165,6 +222,7 @@ function renderSettings() {
     }
     body.append(el('div', { class: 'group-title', text: 'AI 服务' }), el('div', { class: 'group' }, rows),
       el('p', { class: 'group-note', text: (D ? (D.secretEncrypted ? '密钥经系统加密后保存在本机。' : '密钥保存在本机。') : '密钥只保存在本浏览器中。') + '使用 AI 时，待识别的文字会发送给所选服务商。' }));
+    if (p) body.append(...usageSettings());
     if (AI.log.length) body.append(el('details', { class: 'ai-log' }, el('summary', {}, '最近的 AI 请求'), el('ul', {}, AI.log.map(r => el('li', {}, `${new Date(r.t).toTimeString().slice(0, 8)}　${r.ok ? '成功' : r.ms ? '失败' : '进行中'}${r.ms ? `，${(r.ms / 1000).toFixed(1)} 秒` : ''}${r.n > 1 ? `，重试 ${r.n - 1} 次` : ''}${r.msg ? '：' + r.msg : ''}`)))));
   }
 }
@@ -267,7 +325,7 @@ function showIntro() {
     el('ol', { class: 'intro-list' },
       item(1, 'PDF 识别的可靠程度', '识别结果会标出置信度，无法从文件中印证的字段标为“待确认”。扫描版 PDF 中没有文字信息，只能从文件名或 AI 推测，请勿过度依赖自动识别的结果。'),
       item(2, '联网核查（默认开启）', '信息不全或无法印证时，查询 Crossref、OpenAlex 的公开书目数据补全或印证，只发送标题、第一作者或 DOI；中文期刊收录有限。'),
-      item(3, 'AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。'),
+      item(3, 'AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。“AI 处理”逐条调用 AI，缺少的信息再联网补全，单个引注与批量引注相同；批量处理会花费较多 token，可在“设置 → AI 服务”查看用量。只想处理有问题的条目，用“AI 补全”。'),
       item(4, '请人工复核', '自动识别可能出错，建议人工复核，尤其是标为橙色、红色（置信度较低、待确认）的内容。')),
     el('div', { class: 'btns' },
       el('button', { class: 'btn', onclick: () => { close(); openSettings('ai'); } }, '去设置 AI'),
@@ -685,15 +743,18 @@ async function runQuickAI() {
   try {
     let src = raw, intro = '', note = '';
     let mx = X.singleMixed(raw);
-    if (!mx && X.looksMixed(raw)) {   // 规则切不开的，请 AI 切分：说明原样保留
+    const ruleOf = t => { let x = null; try { x = X.parseAny(t); } catch (e) { /* 忽略 */ } return x && x.conf !== 'low' && X.saneCite(x, t) ? x : null; };
+    if (!mx && X.looksMixed(raw) && !ruleOf(raw)) {   // 规则切不开的，请 AI 切分：说明原样保留
       const segs = await AI.segment(aiCfg(), raw.replace(/\s*\n\s*/g, ' '));
       if (segs) { const k = segs.findIndex(g => g.kind === 'cite'); mx = segs.filter(g => g.kind === 'cite').length > 1 ? { many: true } : { src: segs[k].src, intro: segs.slice(0, k).map(g => g.text).join('') + segs[k].pre, note: segs.slice(k + 1).map(g => g.text).join('') }; }
     }
     if (mx && mx.many) { spinOff(btn); $('#btIn').value = raw.replace(/\s*\n\s*/g, ' '); setBatchMode('paste'); showPage('batch'); toast('这段文字含多个文献，已转到批量引注'); runBatch(true); return; }
     if (mx) ({ src, intro, note } = mx);
     let hint = null; try { hint = X.parseLoose(src); } catch (e) { /* 忽略 */ }
-    const r = await aiComplete(src, hint);
-    if (hint && hint.conf === 'high') { keepFields(r, hint.type, hint.data); r.added = addedFields(r.type, r.data, src); }   // 与批量引注相同：转引、引领词、缺少的信息联网查找
+    // 与批量引注相同：转引、引领词、缺少的信息联网查找，并检查有没有丢内容
+    const rule = ruleOf(src), g = await aiGuarded(src, rule, hint);
+    const r = g.lost && rule ? Object.assign({}, rule, { added: [], notes: ['AI 的结果丢掉了原文中的部分内容，已保留规则处理的结果'].concat(rule.notes || []) }) : g.x;
+    if (g.lost && !rule && X.parseCite(src)) r.notes = ['原文中的部分文字没有包含在结果里，请核对'].concat(r.notes || []);
     if (r.added.length) r.notes = ['AI 补充，原文没有：' + r.added.map(a => a.label + '“' + a.v + '”').join('、') + '，请核对'].concat(r.notes || []);
     if (intro) r.data.intro = intro;
     if (note) r.data.note = [r.data.note, note].filter(Boolean).join('');
@@ -812,19 +873,23 @@ async function aiNotePart(p, mode) {
     return { segs, ai: true, added: segs.flatMap(g => (g.kind === 'cite' && noteOver[mode].has(g.src) && noteOver[mode].get(g.src).added) || []) };
   };
   if (p.via === 'fix' && X.looksMixed(p.raw)) return keepAll();
-  const x = await aiComplete(p.raw, p.via === 'parse' ? { type: p.type, data: p.data } : p.low);
-  if (p.via === 'parse') { keepFields(x, p.type, p.data); x.added = addedFields(x.type, x.data, p.raw); }
-  // AI 的结果丢掉了原文中的不少内容：按混合脚注重新处理
-  if (p.via === 'fix' && X.coverage(p.raw, U.toPlain(T.formatCitation(x.type, x.data, opts()).text)) < 0.6) return keepAll();
-  if (p.via === 'parse' && X.coverage(p.raw, U.toPlain(T.formatCitation(x.type, x.data, opts()).text)) < 0.6) throw new Error('AI 的结果丢掉了原文中的部分内容，已保留规则处理的结果');
-  return x;
+  const rule = p.via === 'parse' ? { type: p.type, data: p.data } : null, g = await aiGuarded(p.raw, rule, p.low);
+  if (g.lost && !rule) return keepAll();   // AI 的结果丢掉了原文中的不少内容：按混合脚注重新处理
+  if (g.lost) throw new Error('AI 的结果丢掉了原文中的部分内容，已保留规则处理的结果');
+  return g.x;
+}
+/** 处理一条引注并检查：补回规则已识别、AI 漏掉的字段；lost 表示 AI 丢掉了原文中的不少内容 */
+async function aiGuarded(raw, rule, hint) {
+  const x = await aiComplete(raw, rule || hint);
+  if (rule) { keepFields(x, rule.type, rule.data); x.added = addedFields(x.type, x.data, raw); }
+  return { x, lost: X.coverage(raw, U.toPlain(T.formatCitation(x.type, x.data, opts()).text)) < 0.6 };
 }
 /** 把若干部分交给 AI，逐条套用结果 */
 async function aiNotes(mode, parts, btn) {
   if (!aiReady()) { toast('请先连接 AI 服务'); openSettings('ai'); return; }
   const todo = new Map(); parts.forEach(p => { if (p.raw && p.okey && p.via !== 'text' && !aiBusy.has(p.okey)) todo.set(p.okey, p); });
   if (!todo.size) { toast(parts.length ? 'AI 正在处理这些条目' : '没有需要 AI 处理的条目'); return; }
-  if (todo.size > 30 && !(await ask(`将把 ${todo.size} 条引注逐条发送给 AI 服务，可能产生费用。继续吗？`))) return;
+  if (!(await confirmMany(todo.size, '条引注'))) return;
   const list = [...todo.values()]; let done = 0, fail = 0, msg = '', extra = 0;
   list.forEach(p => aiBusy.add(p.okey));
   if (btn) spinOn(btn, 'AI 处理中');
@@ -1204,7 +1269,7 @@ function fileActs() {
 }
 async function aiFiles(list, btn) {
   if (!aiReady()) { toast('请先连接 AI 服务'); openSettings('ai'); return; }
-  if (list.length > 30 && !(await ask(`将把 ${list.length} 个文件的文字逐个发送给 AI 服务，可能产生费用。继续吗？`))) return;
+  if (!(await confirmMany(list.length, '个文件'))) return;
   spinOn(btn, 'AI 处理中');
   await pool(list.filter(it => it.status !== 'ai'), 2, async it => { await aiFile(it); renderResults(); });
   spinOff(btn); renderResults();
@@ -1217,7 +1282,7 @@ async function verifyFiles(list, btn) {
 const resCheck = key => el('input', { type: 'checkbox', class: 'chk', checked: resSel[batchMode].has(key), 'aria-label': '选择这一条', onchange: e => { if (e.target.checked) resSel[batchMode].add(key); else resSel[batchMode].delete(key); renderResults(); } });
 function renderPaste(box) {
   const list = noteItems(), isDoc = batchMode === 'doc';
-  if (!list.length) { box.append(el('div', { class: 'empty' }, icon('doc'), isDoc ? '选择一份书稿后，这里会逐条列出脚注的检查结果。勾选的修改会写入导出的书稿。' : '粘贴脚注后点击“处理”。点击一条结果可查看原文对照与修改依据。')); $('#resStat').textContent = ''; return; }
+  if (!list.length) { box.append(el('div', { class: 'empty' }, icon('doc'), isDoc ? '选择一份书稿后，这里会逐条列出脚注的检查结果。勾选的修改会写入导出的书稿。' : '粘贴脚注后点击“规则处理”或“AI 处理”。点击一条结果可查看原文对照与修改依据。')); $('#resStat').textContent = ''; return; }
   let nParse = 0, nFix = 0, nAI = 0, nBad = 0, nWarn = 0;
   const issuesOf = new Map(list.map(it => [it, CD.noteIssues(it)]));
   issuesOf.forEach(v => { if (v.some(x => x.lv === 'error')) nBad++; else if (v.length) nWarn++; });

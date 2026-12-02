@@ -279,7 +279,7 @@ const AI_SYSTEM = () => `你是法学文献著录助手。任务：从用户给�
 
 规则：
 1. 只填写材料中明确出现或能直接推定的信息，不要编造；拿不准的字段留空，并在 notes 里说明。
-2. 字段值写原始信息，不要加书名号、引号，不要加“第”“页”“年”等格式字（期号、卷号、页码只写数字；年份写四位数字；日期写成 YYYY-MM-DD）。
+2. 字段值写原始信息，不要加书名号、引号，不要加“第”“页”“年”等格式字（期号、卷号、页码只写数字；年份写四位数字；日期写成 YYYY-MM-DD）。页码中“+206”一类的转页不要填入，在 notes 里说明。
 3. 作者多人时用顿号（中文）或分号（外文）分隔；外籍作者的中文译名如能确定国籍，写成“[美]富勒”的形式；外文人名按“名 姓”的自然顺序。
 4. 原创作品的“著”不写入 role；“主编”“编”“编著”等写入 role。
 5. 引用一篇文献首页时，page 字段留空（不要填文章起止页）；用户明确说了所引页码才填。
@@ -323,8 +323,10 @@ function normalizeAI(obj) {
     if (f.kind === 'select' && !f.opts.some(o => (Array.isArray(o) ? o[0] : o) === v)) continue;
     d[p.key] = v;
   }
+  const pageNotes = [];
+  for (const k of ['page', 'pin', 'first']) if (d[k]) { const pp = U.splitPlusPages(d[k]); if (pp.extra) { d[k] = pp.page; pageNotes.push(U.plusNote(pp.extra)); } }
   if (/^\s*(doi\b|10\.\d{4,9}\/)/i.test(d.title || '')) delete d.title;   // DOI 不是标题
-  return { type: obj.type, data: d, conf: 'high', via: 'AI 处理', notes: (obj.notes || []).map(String).filter(Boolean) };
+  return { type: obj.type, data: d, conf: 'high', via: 'AI 处理', notes: pageNotes.concat((obj.notes || []).map(String).filter(Boolean)) };
 }
 
 Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, typeCatalog });

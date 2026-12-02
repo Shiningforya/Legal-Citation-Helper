@@ -315,7 +315,7 @@ function gbtPub(seg) {
 function cleanGbtPages(p, notes) {
   if (!p) return '';
   let s = p.replace(/\s+/g, '');
-  if (/\+\d+/.test(s)) { s = s.replace(/\+\d+/g, ''); notes.push('已删除页码中“+××”形式的转页信息'); }
+  const pp = U.splitPlusPages(s); if (pp.extra) { s = pp.page; notes.push(U.plusNote(pp.extra)); }
   return s;
 }
 function parseGBT(s0) {
@@ -569,7 +569,7 @@ function recToItem(r) {
   const au = (r.authors || []).map(clean).filter(Boolean);
   const authors = zh ? au.join('、') : au.join('; ');
   const pages = r.sp ? (r.ep ? r.sp + '-' + r.ep : r.sp) : (r.pages || '');
-  const pg = String(pages).replace(/\+\d+/g, '');
+  const pq = U.splitPlusPages(pages), pg = String(pq.page || '');
   const k = (r.kind || '').toLowerCase();
   let type, d;
   if (/thes|diss|学位/.test(k)) { type = zh ? 'cn_thesis' : 'en_book'; d = zh ? { authors, title: r.title, school: r.publisher || r.school, year: r.year, degree: /硕士|master/i.test(r.degree || '') ? '硕士' : '博士' } : { authors, title: r.title, publisher: r.school || r.publisher, year: r.year }; }
@@ -581,6 +581,7 @@ function recToItem(r) {
   else { type = zh ? 'cn_article' : 'en_article'; d = zh ? { authors, title: r.title, journal: r.journal, year: r.year, issue: String(r.issue || '').replace(/^0+(?=\d)/, ''), page: pg } : { authors, title: r.title, journal: r.journal, volume: r.volume || '', issue: r.issue || '', first: String(pg).split('-')[0], year: r.year }; }
   const notes = [];
   if (zh && pg && /article|chapter/.test(type)) notes.push(`页码“${pg}”是题录中的文章起止页，引用特定内容时请改为所引的具体页码（第48条）`);
+  if (pq.extra) notes.push(U.plusNote(pq.extra));
   if (zh && type === 'cn_chapter' && !d.edRole) { d.edRole = '主编'; }
   return { type, data: d, conf: 'high', via: r.via, notes };
 }
@@ -698,6 +699,7 @@ function parseAny(text) {
     try { r = fn(body); } catch (e) { r = null; }
     if (!r) continue;
     r.data = r.data || {};
+    for (const k of ['page', 'pin']) if (r.data[k]) { const pp = U.splitPlusPages(r.data[k]); if (pp.extra) { r.data[k] = pp.page; r.notes = (r.notes || []).concat(U.plusNote(pp.extra)); } }
     if (lead && !r.data.lead) r.data.lead = adaptLead(lead, T.TYPES[r.type].lang);
     r.via = r.via || { parseCase: '司法案例', parseLaw: '法律文件', parseLegacyCN: '中文引注', parseWebCN: '中文网络文献' }[fn.name] || fn.name;
     r.notes = (r.notes || []).concat((r.leftovers || []).length ? ['以下内容未能归入字段：' + r.leftovers.join('；')] : [], rem.removed.length ? ['已去掉附注：' + rem.removed.join('；')] : []);
