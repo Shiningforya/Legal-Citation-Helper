@@ -50,14 +50,16 @@ function leadFor(lead, lang) {
   const m = LEAD_MAP[lang] || {};
   return lead in m ? m[lead] : '';
 }
-function finishLatin(body, d, lang) {
+function finishLatin(body, d, lang, ctx) {
   let s = String(body).replace(/[\s,;]+$/, '');
   const lead = leadFor(d.lead, lang);
   if (lead) s = lead + ' ' + s;
   const intro = clean(d.intro); if (intro) s = intro + (/[A-Za-z.,)]$/.test(intro) ? ' ' : '') + s;
   const from = stripEnd(clean(d.transfer)).replace(/^(?:转引自|zitiert nach)\s*/i, '');
   if (from) {   // 第8条“转引自”；德文用 zitiert nach
-    s += U.hasCJK(from) ? '，转引自' + cnText(from) + '。' : lang === 'de' ? ', zitiert nach ' + from : ', 转引自' + from;
+    const comma = T.fromSep(d, ctx) === '，';
+    if (U.hasCJK(from)) s += (comma ? '，' : '。') + '转引自' + cnText(from) + '。';
+    else s += (lang === 'de' ? ', zitiert nach ' : comma ? ', 转引自' : '. 转引自') + from;
     if (U.hasCJK(from)) return s + (clean(d.note) ? clean(d.note) : '');
   }
   if (!/[.?!]$/.test(U.toPlain(s))) s += '.';
@@ -440,9 +442,9 @@ function jpAuthors(s) {
   return parts.join('＝');
 }
 const jpPage = s => { s = clean(s).replace(/頁$/, ''); if (!s) return ''; return U.normRange(s) + '頁'; };
-function finishJA(body, d) {
+function finishJA(body, d, ctx) {
   let s = clean(d.intro) + stripEnd(body);
-  if (clean(d.transfer)) s += '，转引自' + stripEnd(clean(d.transfer)).replace(/^转引自\s*/, '');
+  if (clean(d.transfer)) s += T.fromSep(d, ctx) + '转引自' + stripEnd(clean(d.transfer)).replace(/^转引自\s*/, '');
   if (d.lead === '参照') s += '参照';
   s += '。';
   if (clean(d.note)) s += clean(d.note);
@@ -519,7 +521,7 @@ def('jp_case', {
 });
 
 /* ---------- 统一出口：格式化一条引注 ---------- */
-const DEFAULT_OPTS = { cnTruncate: true, cnKeep: 2, enTruncate: true, enKeep: 1, titleCase: true, expandAbbr: true, stripPRC: true, enJournalStyle: '1' };
+const DEFAULT_OPTS = { cnTruncate: true, cnKeep: 2, enTruncate: true, enKeep: 1, titleCase: true, expandAbbr: true, stripPRC: true, enJournalStyle: '1', transferSep: '。' };
 function makeCtx(opts) {
   const warns = [];
   const push = lv => (m, r) => { if (!warns.some(w => w.m === m)) warns.push({ lv, m, r }); };
@@ -534,8 +536,8 @@ function formatCitation(type, data, opts) {
   try { body = t.format(d, ctx) || ''; } catch (e) { ctx.err('格式化出错：' + e.message); }
   let text;
   if (t.lang === 'zh') text = T.finishZH(body, d, ctx);
-  else if (t.lang === 'ja') text = finishJA(body, d);
-  else text = finishLatin(body, d, t.lang);
+  else if (t.lang === 'ja') text = finishJA(body, d, ctx);
+  else text = finishLatin(body, d, t.lang, ctx);
   text = text.replace(/，{2,}/g, '，').replace(/,\s*,/g, ',');
   const order = { error: 0, warn: 1, info: 2 };
   ctx.warns.sort((a, b) => order[a.lv] - order[b.lv]);

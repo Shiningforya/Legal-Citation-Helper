@@ -270,7 +270,7 @@ function metaFromDoc(doc) {
 function typeCatalog() {
   return T.ORDER.map(id => {
     const t = T.TYPES[id];
-    const fs = t.fields.filter(f => f.k !== 'lead' && f.k !== 'note' && f.k !== 'transfer' && f.k !== 'intro')
+    const fs = t.fields.filter(f => f.k !== 'lead' && f.k !== 'note' && f.k !== 'transfer' && f.k !== 'transferSep' && f.k !== 'intro')
       .map(f => f.k + (f.kind === 'check' ? '[true/false]' : f.kind === 'select' ? '[' + f.opts.map(o => (Array.isArray(o) ? o[0] : o)).filter(Boolean).join('|') + ']' : '') + '=' + f.l.replace(/[（(].*?[)）]/g, ''));
     return `- ${id}｜${t.label}｜${fs.join('；')}`;
   }).join('\n');

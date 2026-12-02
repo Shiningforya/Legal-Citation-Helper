@@ -50,7 +50,7 @@
         <div class="chips" id="qSamples"><span class="lbl">试试</span></div>
         <span class="spacer"></span>
         <button class="btn ai" id="qAI" title="用 AI 处理"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
-        <button class="btn filled" id="qGo">处理</button>
+        <button class="btn filled" id="qGo" title="按内置规则处理，不使用 AI">处理</button>
       </div>
       <div class="status" id="qStatus"></div>
     </div>
@@ -116,8 +116,8 @@
         <textarea id="btIn" rows="9" placeholder="每行一条脚注，例如：&#10;[1] 王名扬著：《美国行政法》，北京：中国法制出版社，1995年版，第18页&#10;[2] 季卫东.法律程序的意义[J].中国社会科学,1993,(01):83-103.&#10;[3] 同上，第95页。"></textarea>
       </div>
       <div class="btns" style="padding:16px 20px 20px">
-        <button class="btn filled" id="btGo">处理</button>
-        <button class="btn ai" id="btAI" title="先按规则处理，再把无法识别或缺少信息的条目交给 AI，并联网核对"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
+        <button class="btn filled" id="btGo" title="按内置规则处理，不使用 AI">处理</button>
+        <button class="btn ai" id="btAI" title="把全部引注交给 AI 处理，缺少的信息再联网查找"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
         <button class="btn" id="btSample">载入示例</button>
         <button class="btn ghost" id="btClear">清空</button>
         <span class="muted tiny">⌘/Ctrl + Enter</span>

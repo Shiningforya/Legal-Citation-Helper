@@ -102,7 +102,23 @@ async function callOpenAI(cfg, content, sys) {
   throw new AIError(friendly(last.status, last.json || last.text));
 }
 
+const log = [];   // 最近的请求：{ t, ms, ok, n, msg }，只在内存中，不含内容
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** 网络波动、返回空内容、返回内容不完整、服务繁忙时自动重试（最多两次） */
 async function callModel(cfg, content, sys, schema, post) {
+  const t0 = Date.now(), rec = { t: t0, ms: 0, ok: false, n: 0, msg: '' };
+  log.unshift(rec); log.length = Math.min(log.length, 12);
+  for (;;) {
+    rec.n++;
+    try { const r = await callOnce(cfg, content, sys, schema, post); rec.ok = true; rec.ms = Date.now() - t0; return r; }
+    catch (e) {
+      rec.ms = Date.now() - t0; rec.msg = (rec.msg ? rec.msg + '；' : '') + e.message;
+      if (rec.n >= 3 || /密钥|余额|额度|401|402|403|404|模型名称|服务商|refusal|未知的文献类型.*undefined/.test(e.message)) throw e;
+      await sleep(800 * rec.n);
+    }
+  }
+}
+async function callOnce(cfg, content, sys, schema, post) {
   const p = PROVIDERS[cfg.provider];
   if (!p) throw new AIError('请先在设置中选择 AI 服务商');
   const c = Object.assign({}, cfg, { base: cfg.base || p.base, model: cfg.model || p.model });
@@ -155,5 +171,5 @@ async function test(cfg) {
   return r;
 }
 
-root.CiteAI = { PROVIDERS, segment, parseText, parseDoc, test, AIError };
+root.CiteAI = { log, PROVIDERS, segment, parseText, parseDoc, test, AIError };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
