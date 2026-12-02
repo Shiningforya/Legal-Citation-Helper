@@ -144,7 +144,19 @@ function cnText(s) {
   s = s.replace(/([A-Z])\.\s+(?=[㐀-鿿])/g, '$1.');
   return s;
 }
-function stripBook(s) { return clean(s).replace(/^[《〈<]\s*/, '').replace(/\s*[》〉>]$/, ''); }
+/** 去掉包住整个名称的书名号；“《甲》适用研究”“论《乙》”中的书名号不动，残缺的半边去掉 */
+function stripBook(s) {
+  s = clean(s);
+  const open = '《〈<', close = '》〉>';
+  const match = t => { let d = 0; for (let i = 0; i < t.length; i++) { if (open.includes(t[i])) d++; else if (close.includes(t[i]) && --d === 0) return i; } return -1; };
+  if (s && open.includes(s[0])) {
+    const k = match(s);
+    if (k === s.length - 1) return s.slice(1, -1).trim();
+    if (k < 0) s = s.slice(1).trim();
+  }
+  if (s && close.includes(s[s.length - 1])) { let d = 0; for (const ch of s) { if (open.includes(ch)) d++; else if (close.includes(ch)) d--; } if (d < 0) s = s.slice(0, -1).trim(); }
+  return s;
+}
 function stripQuote(s) { return clean(s).replace(/^[“"「『']\s*/, '').replace(/\s*[”"」』']$/, ''); }
 /** 文献名称（第37条）：内层书名号改单书名号；主标题问号后不用冒号 */
 function cnTitle(t) {

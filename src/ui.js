@@ -931,7 +931,7 @@ async function aiFile(it) {
 }
 
 /* ---------- 置信度较低的字段：显著提示，并须在对话框中确认 ---------- */
-const FIELD_LABEL = { title: '标题', authors: '作者', journal: '期刊', year: '年份', issue: '期号', volume: '卷', school: '学校', publisher: '出版社' };
+const FIELD_LABEL = { title: '标题', authors: '作者', journal: '期刊', year: '年份', issue: '期号', volume: '卷', school: '学校', degree: '学位层级', publisher: '出版社' };
 const unsureOf = it => (it.parsed && !it.confirmed ? (it.parsed.unsure || []).filter(u => it.parsed.data[u.k]) : []);
 /** 对话框：列出待确认的字段及原因；“确认无误”在 3 秒后才可点击 */
 function confirmUnsure(items, action) {

@@ -140,6 +140,16 @@ async function readPdf(buf, maxPages = 6, opt) {
     pageLines.push(ordered);
     text += ordered.map(r => r.str).join('\n') + '\n\f\n';
   }
+  // 学位论文：独创性声明、授权声明常在最后几页，其中有学校名称和签署日期
+  let tail = '', coverOcr = null;
+  const thesis = X.looksThesis && X.looksThesis(text);
+  if (thesis && pdf.numPages > maxPages) {
+    for (let i = Math.max(maxPages + 1, pdf.numPages - 3); i <= pdf.numPages; i++) {
+      const tc = await (await pdf.getPage(i)).getTextContent(), rows = [];
+      for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const y = it.transform[5]; let r = rows.find(k => Math.abs(k.y - y) <= 4); if (!r) { r = { y, parts: [] }; rows.push(r); } r.parts.push({ x: it.transform[4], s: it.str }); }
+      tail += rows.sort((a, b) => b.y - a.y).map(r => r.parts.sort((a, b) => a.x - b.x).map(p => p.s).join('')).join('\n') + '\n\f\n';
+    }
+  }
   // 没有可用文字（扫描版、字体无法解码）时，渲染前几页交给系统文字识别
   let ocr = 0, ocrErr = '';
   if (canOcr() && (opt.ocr || !textUsable(text.split('\f').slice(0, 2).join('')))) {
@@ -150,7 +160,11 @@ async function readPdf(buf, maxPages = 6, opt) {
       text = pageLines.map(ls => ls.map(r => r.str).join('\n')).join('\n\f\n') + '\n\f\n';
     } catch (e) { ocrErr = String(e && e.message || e); }
   }
-  return { text, lines: (pageLines[0] || []).slice(0, 60), pageLines, info, xmp, pages: pdf.numPages, ocr, ocrErr };
+  // 封面校名常为图片：文字中找不到学校时，识别封面图片（仅桌面版）
+  if (thesis && canOcr() && !ocr && !/[\u4e00-\u9fff]{2,10}(?:大学|大學|党校)/.test((text.slice(0, 1500) + tail).replace(/\s/g, ''))) {
+    try { if (opt.onOcr) opt.onOcr(); coverOcr = (await ocrPage(await pdf.getPage(1))).map(l => l.str); } catch (e) { /* 识别失败则请用户补充 */ }
+  }
+  return { tail, coverOcr, text, lines: (pageLines[0] || []).slice(0, 60), pageLines, info, xmp, pages: pdf.numPages, ocr, ocrErr };
 }
 
 /* ---------- 网页（另存的 .html / .htm / .mhtml 文本部分） ---------- */

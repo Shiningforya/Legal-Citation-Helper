@@ -30,7 +30,7 @@ const garbageRatio = s => { const t = String(s || ''); if (!t) return 1; const b
 /* ---------- 文件名 ---------- */
 const NAME_TOKEN = /^(?:[\u4e00-\u9fff]{2,4}|[\u4e00-\u9fff]{1,6}(?:[·‧][\u4e00-\u9fff]{1,10})+)$/;
 // 常见姓氏（含复姓与常见繁体写法），用于判断“像不像人名”
-const SURNAME1 = new Set([...'王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝官封谈匡鞠惠荆乐冀郁胥南班储原栗燕楚鄢劳谌奚皮粟冼蔺楼盘满闻位厉伊仝区郜海阚花权强帅屠豆朴盖练廉禹井祖漆巴丰支卿国狄平计索宣晋相初门云容敬来扈晁芮都普阙浦戈伏鹿薄邸雍辜羊阿乌母裘亓修邰赫杭况那宿鲜印逯隆茹诸战慕危玉银亢嵇公哈湛宾戎勾茅利於呼居揭干但尉冶斯元束檀衣信展阴昝智幸奉植衡富尧闭由陳張劉黃趙吳鄭譚鄧馮蔣葉蘇呂盧錢嚴龔湯賀顧溫閻聶鄒孫楊許韓謝羅陸鍾']);
+const SURNAME1 = new Set([...'王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申欧耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝官封谈匡鞠惠荆乐冀郁胥南班储原栗燕楚鄢劳谌奚皮粟冼蔺楼盘满闻位厉伊仝区郜海阚花权强帅屠豆朴盖练廉禹井祖漆巴丰支卿国狄平计索宣晋相初门云容敬来扈晁芮都普阙浦戈伏鹿薄邸雍辜羊阿乌母裘亓修邰赫杭况那宿鲜印逯隆茹诸战慕危玉银亢嵇公哈湛宾戎勾茅利於呼居揭干但尉冶斯元束檀衣信展阴昝智幸奉植衡富尧闭由陳張劉黃趙吳鄭譚鄧馮蔣葉蘇呂盧錢嚴龔湯賀顧溫閻聶鄒孫楊許韓謝羅陸鍾洪傅萧蕭阎赖賴丘莊萬範關鄔紀駱藍饒陽時農簡車項連麥婁竇費衛畢單戴習庫闕謀甯']);
 const SURNAME2 = /^(欧阳|司马|上官|诸葛|东方|皇甫|尉迟|公孙|慕容|长孙|宇文|司徒|夏侯|轩辕|令狐|端木|百里|呼延|南宫|西门|独孤|万俟|闻人|赫连|澹台|申屠|钟离|太史|公羊|濮阳|歐陽|司馬|諸葛)/;
 const looksCNName = n => NAME_TOKEN.test(n) && (/[·‧]/.test(n) || SURNAME2.test(n) || SURNAME1.has(n[0]));
 /** 标题是否“像标题”：中文至少 4 个汉字且以文字为主；外文至少几个完整单词 */
@@ -242,8 +242,12 @@ function metaFromDoc(doc) {
   if (pm && pm.doi && !lab.doi) lab.doi = pm.doi;
   const fn = parseFileName(doc.name);
 
-  // 2. 文中自带的引用格式（知网“引用格式”等）最可靠；用文件名、元数据补齐缺项
+  // 学位论文：封面、声明页
   const pmStrong = !!(pm && pm.titleOk && pm.journal && pm.year);
+  const thesis = pmStrong || !X.thesisInfo ? null : X.thesisInfo(doc);
+  if (thesis && thesis.data.title) return thesis;
+
+  // 2. 文中自带的引用格式（知网“引用格式”等）最可靠；用文件名、元数据补齐缺项
   const emb = pmStrong ? null : X.embeddedCitation(text);
   if (emb) {
     if (lab.doi) emb.doi = lab.doi;
@@ -254,7 +258,7 @@ function metaFromDoc(doc) {
   // 3. 图书 CIP、学位论文封面
   const cip = pmStrong ? null : X.fromCIP(text);
   if (cip) return finalize(cip, { zhDoc: hasCJK(cip.data.title || ''), hay });
-  const th = pmStrong ? null : X.fromThesis(text);
+  const th = pmStrong || hasCJK(text.slice(0, 1500)) ? null : X.fromThesis(text);   // 外文学位论文
 
   // 4. 页眉页脚
   const edge = edgeInfo(pageLines);
@@ -316,7 +320,7 @@ function metaFromDoc(doc) {
   if (pm && pm.journal) jc.push({ v: pm.journal, src: 'xmp', w: 0.95, tw: pm.tw });
   edge.journals.filter(j => !normT(title).includes(normT(j.name)) || X.canonJournal(j.name).known).forEach(j => jc.push({ v: j.name, src: 'edge', w: j.score, tw: j.tw, pages: j.pages, withYI: j.withYI, known: j.known }));
   if (!jc.length && readable) {   // 页眉页脚中没有时，才在首页正文开头找
-    const jm = X.findJournal && X.findJournal(pages[0].slice(0, 1500));
+    const jm = X.findJournal && X.findJournal(pages[0].slice(0, 1500).replace(/[\[［【]?关键词[\]］】]?.*/g, ''));   // 关键词中的“法律适用”等不是期刊名
     if (jm) jc.push({ v: jm.name, src: 'text', w: 0.35, tw: jm.tw });
   }
   jc.sort((a, b) => b.w - a.w);
@@ -417,5 +421,5 @@ function finalize(r, ctx) {
   return r;
 }
 
-Object.assign(X, { metaFromDoc, parseFileName, normLine, layoutTitle2: layoutTitle, yearIssue, edgeInfo });
+Object.assign(X, { looksCNName, plausibleTitle, tidyTitle, normT, finalizeMeta: finalize, metaFromDoc, parseFileName, normLine, layoutTitle2: layoutTitle, yearIssue, edgeInfo });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

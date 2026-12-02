@@ -153,11 +153,11 @@ async function lookup(title, author, doi) {
 function needsCheck(r) {
   if (!r || !r.data) return false;
   const d = r.data, t = r.type;
+  if (t === 'cn_thesis') return false;   // 书目数据库不收中文学位论文，以免误配同名期刊论文
   if (r.doi) return true;
   if ((r.unsure || []).length) return true;   // 有待确认的字段时，先联网尝试印证
   if (/article/.test(t)) return !d.authors || !d.journal || !d.year || (t === 'cn_article' && !d.issue && d.style !== 'vq');
   if (/book/.test(t)) return !d.authors || !d.publisher || !d.year;
-  if (t === 'cn_thesis') return !d.authors || !d.school || !d.year;
   return r.conf !== 'high';
 }
 
@@ -196,7 +196,7 @@ async function verify(r) {
   });
   // 类型推测有误时，按书目数据纠正
   const guessed = (r.notes || []).some(n => /类型为推测/.test(n));
-  if (hit.kind === 'journal-article' || hit.kind === 'article') { if (!/article/.test(out.type) || guessed) out.type = zh ? 'cn_article' : 'en_article'; }
+  if (hit.kind === 'journal-article' || hit.kind === 'article') { if ((!/article/.test(out.type) && out.type !== 'cn_thesis') || guessed) out.type = zh ? 'cn_article' : 'en_article'; }
   else if ((hit.kind === 'book' || hit.kind === 'monograph') && guessed) out.type = zh ? 'cn_book' : 'en_book';
   set('title', hit.title, '标题');
   set('authors', hit.authors.join(zh ? '、' : '; '), '作者');
