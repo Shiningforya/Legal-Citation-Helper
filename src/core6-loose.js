@@ -270,7 +270,7 @@ function metaFromDoc(doc) {
 function typeCatalog() {
   return T.ORDER.map(id => {
     const t = T.TYPES[id];
-    const fs = t.fields.filter(f => f.k !== 'lead' && f.k !== 'note' && f.k !== 'transfer' && f.k !== 'transferSep' && f.k !== 'intro')
+    const fs = t.fields.filter(f => !['lead', 'note', 'transfer', 'transferSep', 'intro'].includes(f.k))
       .map(f => f.k + (f.kind === 'check' ? '[true/false]' : f.kind === 'select' ? '[' + f.opts.map(o => (Array.isArray(o) ? o[0] : o)).filter(Boolean).join('|') + ']' : '') + '=' + f.l.replace(/[（(].*?[)）]/g, ''));
     return `- ${id}｜${t.label}｜${fs.join('；')}`;
   }).join('\n');
@@ -279,12 +279,13 @@ const AI_SYSTEM = () => `你是法学文献著录助手。任务：从用户给�
 
 规则：
 1. 只填写材料中明确出现或能直接推定的信息，不要编造；拿不准的字段留空，并在 notes 里说明。
-2. 字段值写原始信息，不要加书名号、引号，不要加“第”“页”“年”等格式字（期号、卷号、页码只写数字；年份写四位数字；日期写成 YYYY-MM-DD）。页码中“+206”一类的转页不要填入，在 notes 里说明。
+2. 字段值写原始信息，不要加书名号、引号，不要加“第”“页”“年”等格式字（期刊的期号、卷号以及页码只写数字；年份写四位数字；日期写成 YYYY-MM-DD）。例外：中文图书、文集、集刊的 volume 照原文连同单位写，如“第1辑”“第3卷第2辑”“上册”，不要把“辑”“册”“集”改成“卷”；集刊等连续出版物 jikan 填 true。页码中“+206”一类的转页不要填入，在 notes 里说明。
 3. 作者多人时用顿号（中文）或分号（外文）分隔；外籍作者的中文译名如能确定国籍，写成“[美]富勒”的形式；外文人名按“名 姓”的自然顺序。
 4. 原创作品的“著”不写入 role；“主编”“编”“编著”等写入 role。
-5. 引用一篇文献首页时，page 字段留空（不要填文章起止页）；用户明确说了所引页码才填。
+5. 材料是一篇文献的首页时，page 字段留空（不要填文章起止页）；材料是一条引注或描述、写明了页码的，照填。
 6. 法律文件填写 name；司法案例填写 caseName、court、caseNo、docType。
-7. type 必须从下列类型 id 中选择一个；fields 只能使用该类型列出的字段名。
+7. type 必须从下列类型 id 中选择一个；fields 只能使用该类型列出的字段名，另有两个各类型通用的字段：intro（引注之前的说明文字）、note（引注之后的说明文字）。材料是一条脚注、引注前后有说明或评论时，把这些文字逐字照抄进 intro、note，不得改写或省略；没有则不填，引注本身的信息不要写进去。
+8. 材料是一条引注时，其中的作者、题名、出处、年份、卷期、页码等信息都要写入对应字段，不要遗漏。
 
 可用类型与字段（格式：id｜名称｜字段名=含义）：
 ${typeCatalog()}
@@ -306,6 +307,29 @@ function extractJSON(text) {
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('AI 返回的内容不是 JSON');
   return JSON.parse(s.slice(a, b + 1));
+}
+/** AI 的结果与原文核对：卷、辑、期的单位照原文；说明文字必须逐字出自原文 */
+function checkAI(r, raw) {
+  const src = String(raw || '').normalize('NFKC'), d = r.data, norm = x => String(x || '').normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, '');
+  const unitOf = (n, units) => { const re = new RegExp('第\\s*([\\d一二三四五六七八九十百]+)\\s*(' + units + ')', 'g'); let m; while ((m = re.exec(src))) if ((/^\d+$/.test(m[1]) ? +m[1] : U.cnToInt(m[1])) === +n) return m[2]; return ''; };
+  if (/^cn_(book|chapter)$/.test(r.type) && d.volume) {
+    const V = '卷|分册|辑|册|编|集|部|輯|冊', m = d.volume.match(/^(?:第\s*)?([\d一二三四五六七八九十百]+)\s*(卷)?$/);
+    if (m) { const n = /^\d+$/.test(m[1]) ? +m[1] : U.cnToInt(m[1]), un = unitOf(n, V); const sub = new RegExp('第\\s*' + n + '\\s*卷\\s*第\\s*(\\d+)\\s*(辑|册|分册)').exec(src); if (sub) d.volume = '第' + n + '卷第' + sub[1] + sub[2]; else if (un && un !== '卷' && !(m[2] && unitOf(n, '卷'))) d.volume = '第' + n + un; }
+  }
+  if (r.type === 'cn_article' && /^\d+$/.test(d.issue || '') && !unitOf(d.issue, '期')) { const un = unitOf(d.issue, '辑|号'); if (un === '辑') d.issue = '第' + d.issue + '辑'; }
+  for (const k of ['intro', 'note']) if (d[k]) { if (norm(src).includes(norm(d[k]))) d[k] = X.tidyText(d[k]); else delete d[k]; }
+  return r;
+}
+/** 原文中没有写入任何字段的内容：{ cover: 保留的比例, nums: 漏掉的数字 } */
+function lostIn(raw, type, data) {
+  let s = X.stripRemarks(X.stripNumber(String(raw || '')).body).s;
+  s = X.dropDoi(s).replace(/https?:\/\/\S+/g, ' ').replace(/[\[［]\s*(?:\d{4}-\d{1,2}-\d{1,2}|[A-Z]{1,2}(?:\/[A-Z]{2})?)\s*[\]］]/g, ' ').replace(/ISBN[\d\s:：-]+/gi, ' ').replace(/(\d)\s*[+＋]\s*\d+(?:\s*[-–]\s*\d+)?/g, '$1');
+  let out = ''; try { out = U.toPlain(T.formatCitation(type, data, T.DEFAULT_OPTS).text); } catch (e) { /* 只看字段 */ }
+  const hay = out + ' ' + Object.values(data || {}).filter(v => typeof v === 'string').join(' '), ns = t => (t.normalize('NFKC').match(/\d+/g) || []).map(Number), have = new Set(ns(hay));
+  // 整段没有写进去的文字（连续 5 个以上汉字，多为说明文字）
+  const nz = t => t.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, ''), A = nz(s), B = nz(hay), frags = [];
+  for (let i = 0; i + 1 < A.length;) { if (B.includes(A.slice(i, i + 2))) { i++; continue; } let j = i; while (j + 1 < A.length && !B.includes(A.slice(j, j + 2))) j++; const f = A.slice(i + (i ? 1 : 0), j + (j + 1 >= A.length ? 1 : 0)); if ((f.match(/[一-鿿]/g) || []).length >= 5 && !/访问|\d{4}年\d+月|^[\d年月日载于見见参阅详]+$|通讯作者|学位论文/.test(f)) frags.push(f); i = j + 1; }
+  return { cover: X.coverage(s, hay), frags, nums: [...new Set(ns(s))].filter(n => !have.has(n) && !(n < 1000 && [...have].some(h => String(h).endsWith(String(n)) && h > 99))) };
 }
 function normalizeAI(obj) {
   if (!obj || !T.TYPES[obj.type]) throw new Error('AI 返回了未知的文献类型：' + (obj && obj.type));
@@ -329,5 +353,5 @@ function normalizeAI(obj) {
   return { type: obj.type, data: d, conf: 'high', via: 'AI 处理', notes: pageNotes.concat((obj.notes || []).map(String).filter(Boolean)) };
 }
 
-Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, typeCatalog });
+Object.assign(X, { SHORT_CITE, parseLoose, looseCN, looseEN, metaFromDoc, fromFileName, htmlMetaToData, squeezeCJK, AI_SYSTEM, AI_SCHEMA, extractJSON, normalizeAI, checkAI, lostIn, typeCatalog });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

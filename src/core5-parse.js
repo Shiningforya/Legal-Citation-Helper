@@ -342,7 +342,7 @@ function parseGBT(s0) {
   const chapter = /^\/\//.test(post);
   if (chapter) post = post.replace(/^\/\/\s*/, '');
   const segs = (zh ? post.split(/[.．。]\s*/) : post.split(/(?<![A-Z]|\bet al|\bed|\beds|\bvol|\bno|\bp|\bpp)\.\s+/)).map(x => x.trim()).filter(Boolean);
-  const takeVolume = t => { const vm = t.match(/^(.*?)\s*[:：]\s*(第\s*\S+?\s*[卷册辑](?:\s*第\s*\S+?\s*[辑期册])?|[Vv]ol\.\s*\d+)$/); return vm ? [vm[1], vm[2].replace(/\s+/g, '')] : [t, '']; };
+  const takeVolume = t => { const vm = t.match(/^(.*?)\s*[:：]\s*(第\s*\S+?\s*[卷册辑](?:\s*第\s*\S+?\s*[辑期册])?|[Vv]ol\.\s*\d+)$/); if (vm) return [vm[1], vm[2].replace(/\s+/g, '')]; const bm = t.match(/^(.+?)\s*[（(\[［]\s*(第\s*[\d一二三四五六七八九十百]+\s*[卷册辑集](?:\s*第\s*\S+?\s*[辑期册])?|[上中下][卷册])\s*[)）\]］]$/); return bm ? [bm[1], bm[2].replace(/\s+/g, '')] : [t, '']; };
   if (base === 'J') {
     const j = (segs.join('. ')).match(/^(.+?)\s*[,，]\s*(\d{4})\s*(?:[,，]\s*)?(?:(\d+)\s*)?(?:[(（]\s*([^)）]*?)\s*[)）])?\s*(?:[:：]\s*(.+?))?\s*$/);
     if (!j) return null;
@@ -381,11 +381,11 @@ function parseGBT(s0) {
     let edRole = '';
     const er = editors.match(/[,，]?\s*(主编|编|编著|ed\.|eds\.)\s*$/);
     if (er) { edRole = er[1]; editors = editors.slice(0, er.index); }
-    let vol; [book, vol] = takeVolume(book);
+    const paren = /[)）\]］]\s*$/.test(book); let vol; [book, vol] = takeVolume(book);
     if (zh) {
       type = chapter || base !== 'C' ? 'cn_chapter' : 'cn_chapter';
       if (!edRole && editors) { edRole = '主编'; notes.push('GB/T未区分编者的著作方式，已默认为“主编”，请核对'); }
-      Object.assign(d, { authors, title, editors: editors.split(/\s*[,，]\s*/).join('、'), edRole, book, volume: vol, jikan: !!vol && !/[（(]/.test(vol), publisher: pb ? pb.publisher : '', year: pb ? pb.year : '', page: pb ? cleanGbtPages(pb.pages, notes) : '' });
+      Object.assign(d, { authors, title, editors: editors.split(/\s*[,，]\s*/).join('、'), edRole, book, volume: vol, jikan: !!vol && !/[（(]/.test(vol) && !paren, publisher: pb ? pb.publisher : '', year: pb ? pb.year : '', page: pb ? cleanGbtPages(pb.pages, notes) : '' });
     } else {
       type = 'en_chapter';
       Object.assign(d, { authors, title, editors, book, publisher: pb ? pb.publisher : '', year: pb ? pb.year : '', page: pb ? cleanGbtPages(pb.pages, notes) : '' });

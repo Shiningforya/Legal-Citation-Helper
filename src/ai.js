@@ -143,10 +143,11 @@ async function callOnce(cfg, content, sys, schema, post) {
 }
 
 /** 自然语言 / 一条引注 → 字段 */
-function parseText(cfg, text, hint) {
+function parseText(cfg, text, hint, remark) {
   let msg = '请拆解下面这条文献信息：\n' + text;
+  if (remark) msg += '\n\n（' + remark + '）';
   if (hint) msg += '\n\n（规则程序的初步识别，可能有误，仅供参考：' + JSON.stringify({ type: hint.type, fields: hint.data }) + '）';
-  return callModel(cfg, msg);
+  return callModel(cfg, msg, undefined, undefined, obj => X.checkAI(X.normalizeAI(obj), text));
 }
 const SEG_SYSTEM = `你是法学脚注整理助手。用户给出一条脚注，其中可能既有说明性文字，又有一条或几条文献引注。任务：按原文顺序把它切成若干段，区分“说明”和“引注”。
 规则：

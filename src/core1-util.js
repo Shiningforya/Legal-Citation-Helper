@@ -216,10 +216,16 @@ function edFR(s) { const e = parseEdition(s); if (e.n === null) return e.text; r
 function edDE(s) { const e = parseEdition(s); if (e.n === null) return e.text; return e.n === 1 ? '' : e.n + '. Aufl.'; }
 function edIT(s) { const e = parseEdition(s); if (e.n === null) return e.text; return e.n === 1 ? '' : e.n + ' ed.'; }
 function edRU(s) { const e = parseEdition(s); if (e.n === null) return e.text ? '(' + e.text + ')' : ''; return e.n === 1 ? '' : '(' + e.n + '-е издание)'; }
+/** 卷、辑的写法：照原文，不把“辑”改成“卷”，只作提示（第39、44条） */
+function volHint(d, ctx) {
+  const v = clean(d.volume);
+  if (/^\d+$/.test(v)) ctx.info('“卷/辑”只填了数字，按“卷”标注；如原书称“辑”“册”，请写全，如“第' + v + '辑”', '第39条');
+  else if (/[辑輯]/.test(v) && !d.jikan) ctx.info('照原文保留“辑”；如属集刊等连续出版物，卷、辑不加括号，请勾选“集刊”', '第39、44条');
+}
 function volCN(s) {
   s = clean(s).replace(/^[（(]|[）)]$/g, ''); if (!s) return '';
   if (/^\d+$/.test(s)) return '第' + s + '卷';
-  return cnText(s).replace(/第([一二三四五六七八九十百]+)(卷|辑|册|分册|编|集)/g, (m, n, u) => '第' + cnToInt(n) + u);
+  return cnText(s).replace(/第([一二三四五六七八九十百]+)(卷|辑|册|分册|编|集|輯|冊)/g, (m, n, u) => '第' + cnToInt(n) + u);
 }
 
 /* ---------- 英文标题实词首字母大写（第103条） ---------- */
@@ -340,7 +346,7 @@ function diffChars(a, b) {
 root.CiteUtil = {
   I0, I1, S0, S1, ital, sup, toPlain, toHTML, escHTML, hasCJK, clean, cnToInt, CNNUM, toRoman,
   parseDate, cnDate, enDate, frDate, itDate, dotDate, isoDate, jpDate, yearOf, EN_MONTHS,
-  splitPlusPages, plusNote, cnText, cnTitle, stripBook, stripQuote, stripEnd, normRange, pagesCN, pagesEN,
+  volHint, splitPlusPages, plusNote, cnText, cnTitle, stripBook, stripQuote, stripEnd, normRange, pagesCN, pagesEN,
   parseEdition, ordinal, edCN, edEN, edFR, edDE, edIT, edRU, volCN,
   titleCase, expandJournal, JOURNAL_ABBR, circled, noteMark, refMark, diffChars,
 };

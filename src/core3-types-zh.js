@@ -142,6 +142,7 @@ def('cn_book', {
     if (!t) ctx.err('缺少书名', '第37条');
     let s = (a ? a + '：' : '') + '《' + t + '》';
     const ev = edCN(d.edition) + volCN(d.volume);
+    U.volHint(d, ctx);
     if (clean(d.edition) && !edCN(d.edition)) ctx.info('初版图书无须标明“初版”“第1版”', '第40条');
     if (ev) s += d.jikan ? ev : '（' + ev + '）';
     s += contribCN(d, ctx);
@@ -212,6 +213,7 @@ def('cn_chapter', {
     if (!b) ctx.err('缺少文集名称', '第42条');
     s += '，载' + (eds ? eds + edRole + '：' : '') + '《' + (b || '〔文集名称〕') + '》';
     const ev = edCN(d.edition) + volCN(d.volume);
+    U.volHint(d, ctx);
     if (ev) s += d.jikan ? ev : '（' + ev + '）';
     const pub = pubCN(d, ctx); if (pub) s += '，' + pub;
     const pg = pagesCN(d.page); if (pg) s += '，' + pg;

@@ -49,7 +49,7 @@
       <div class="input-bar">
         <div class="chips" id="qSamples"><span class="lbl">试试</span></div>
         <span class="spacer"></span>
-        <button class="btn ai" id="qAI" title="用 AI 处理"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
+        <button class="btn ai" id="qAI" title="由 AI 拆解，缺少的信息再联网查找"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
         <button class="btn filled" id="qGo" title="按内置规则处理，不使用 AI">规则处理</button>
       </div>
       <div class="status" id="qStatus"></div>
@@ -117,7 +117,7 @@
       </div>
       <div class="btns" style="padding:16px 20px 20px">
         <button class="btn filled" id="btGo" title="按内置规则处理，不使用 AI">规则处理</button>
-        <button class="btn ai" id="btAI" title="把全部引注交给 AI 处理，缺少的信息再联网查找"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
+        <button class="btn ai" id="btAI" title="由 AI 逐条拆解全部引注，缺少的信息再联网查找"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
         <button class="btn" id="btSample">载入示例</button>
         <button class="btn ghost" id="btClear">清空</button>
         <span class="muted tiny">⌘/Ctrl + Enter</span>
@@ -140,7 +140,8 @@
       <div class="rows" id="resList"></div>
       <div class="selbar" id="resSelBar" hidden>
         <span id="resSelInfo"></span><span class="spacer"></span>
-        <button class="btn sm ai" id="rsAI" title="把选中的条目交给 AI 处理，缺少的信息再联网查找"><svg class="i"><use href="#i-spark"/></svg>AI 补全</button>
+        <button class="btn sm ai" id="rsAIDo" title="由 AI 重新拆解选中的条目，缺少的信息再联网查找"><svg class="i"><use href="#i-spark"/></svg>AI 处理</button>
+        <button class="btn sm ai" id="rsAI" title="保留规则拆解的结果，由 AI 和联网补上缺少的信息"><svg class="i"><use href="#i-spark"/></svg>AI 补全</button>
         <button class="btn sm" id="rsLookup" title="查询 Crossref / OpenAlex">联网查找</button>
         <button class="btn sm" id="rsSave">存入文献库</button>
         <button class="btn sm" id="rsBib" title="把选中条目存入文献库并加上标签，生成参考文献">生成参考文献</button>
