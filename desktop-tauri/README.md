@@ -16,9 +16,13 @@ npm run build:mac                      # 生成 dist/法学引注助手-版本-m
 ## 功能与数据位置
 
 - 设置与文献库：`~/Library/Application Support/cn.legal-citation.helper/data.json`（Windows：`%APPDATA%\cn.legal-citation.helper\`）。首次运行会自动迁移旧版（Electron）的设置与文献库。
-- API 密钥：系统钥匙串 / Windows 凭据管理器（服务名“法学引注助手”）。
+- API 密钥：macOS 为同一目录下的 `secrets.json`（仅本账户可读写），Windows 为凭据管理器（服务名“法学引注助手”）。
 - AI 请求与联网核查由程序本身发出，不受网页跨域限制。
 - 附件保存在本地库目录（默认 `~/Documents/法学引注助手文献库`）。
+
+## 应用内更新
+
+程序从发布页的 `latest.json` 获取新版本，更新包的签名用 `tauri.conf.json` 中的公钥校验。签名只在 GitHub Actions 中进行（`tauri.release.conf.json`，私钥与密码存放在仓库的 Secrets 中），本机打包不需要私钥。每次更新都要提高版本号。
 
 ## 开发自检
 

@@ -1,6 +1,6 @@
 [package]
 name = "legal-citation-helper"
-version = "3.3.3"
+version = "3.4.0"
 description = "法学引注助手"
 edition = "2021"
 
@@ -12,6 +12,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
@@ -27,6 +28,7 @@ strip = true
 
 # 扫描版 PDF 的文字识别（OCR）：使用操作系统自带的识别引擎
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSString", "NSError", "NSValue", "NSURL"] }
 objc2-vision = "0.3"

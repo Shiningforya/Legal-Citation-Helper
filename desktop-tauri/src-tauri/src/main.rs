@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const KEYCHAIN_SERVICE: &str = "法学引注助手";
@@ -60,6 +60,21 @@ static SECRET_LOCK: Mutex<()> = Mutex::new(());
 
 fn read_secret(key: &str) -> String {
     keyring::Entry::new(KEYCHAIN_SERVICE, key).and_then(|e| e.get_password()).unwrap_or_default()
+}
+
+/// 钥匙串中是否有旧版保存的密钥：只查条目是否存在，不读取内容，不会弹出授权
+#[cfg(target_os = "macos")]
+fn keychain_has(key: &str) -> bool {
+    use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
+    const NOT_FOUND: i32 = -25300;
+    match ItemSearchOptions::new().class(ItemClass::generic_password()).service(KEYCHAIN_SERVICE).account(key).load_attributes(true).limit(Limit::Max(1)).search() {
+        Ok(r) => !r.is_empty(),
+        Err(e) => e.code() != NOT_FOUND,
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn keychain_has(_key: &str) -> bool {
+    false
 }
 
 fn secrets_path(data: &AppData) -> PathBuf {
@@ -124,7 +139,12 @@ async fn secret_migrate(data: State<'_, AppData>, key: String) -> Result<String,
     let p = secrets_path(&data);
     let (mut secrets, mut migrated) = read_secret_file(&p);
     if !migrated.contains(&key) {
-        let old = read_secret(&key);   // 可能弹出一次钥匙串授权
+        // 可能弹出一次钥匙串授权；用户拒绝或读取失败时不记为已迁移，下次启动后还可再读
+        let old = match keyring::Entry::new(KEYCHAIN_SERVICE, &key).and_then(|e| e.get_password()) {
+            Ok(v) => v,
+            Err(keyring::Error::NoEntry) => String::new(),
+            Err(e) => return Err(e.to_string()),
+        };
         if !old.is_empty() && !secrets.contains_key(&key) { secrets.insert(key.clone(), Value::String(old.clone())); }
         migrated.push(key.clone());
         write_secret_file(&p, &secrets, &migrated)?;
@@ -159,7 +179,12 @@ async fn net_request(req: NetReq) -> NetRes {
     if !(req.url.starts_with("https://") || req.url.starts_with("http://")) {
         return fail("仅支持 http/https 地址".into());
     }
-    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(180)).build() {
+    // 只有检查更新跟随系统代理；同步、AI 等请求保持直连（macOS 的系统代理不会应用“忽略的主机”，会影响局域网同步）
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180));
+    if !["https://api.github.com/", "https://raw.githubusercontent.com/"].iter().any(|h| req.url.starts_with(h)) {
+        builder = builder.no_proxy();
+    }
+    let client = match builder.build() {
         Ok(c) => c,
         Err(e) => return fail(e.to_string()),
     };
@@ -201,7 +226,7 @@ struct DavRes {
     error: Option<String>,
 }
 fn dav_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())
+    reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())
 }
 #[tauri::command]
 async fn dav_upload(app: AppHandle, a: DavArgs) -> DavRes {
@@ -467,6 +492,66 @@ fn open_release_page(url: String) -> String {
     tauri_plugin_opener::open_url(url, None::<&str>).err().map(|e| e.to_string()).unwrap_or_default()
 }
 
+/* ---------------- 应用内更新 ----------------
+ * 版本文件 latest.json 与更新包都在 GitHub 发布页；更新包的签名由 tauri.conf.json 中的公钥校验，不符则拒绝安装。 */
+struct PendingUpdate(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
+
+fn update_error(e: tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error as E;
+    match e {
+        E::Reqwest(_) | E::Network(_) => "无法从 GitHub 下载，请检查网络后重试".into(),
+        E::ReleaseNotFound | E::TargetNotFound(_) | E::TargetsNotFound(_) => "没有找到适用于这台电脑的更新包".into(),
+        E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => "更新包校验未通过，已停止更新".into(),
+        E::PreviousAppNotRestored(p) => format!("更新失败，原来的程序暂存在 {}，请重新下载安装", p.display()),
+        E::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => "没有权限替换程序，更新已取消".into(),
+        e => format!("更新失败：{e}"),
+    }
+}
+
+#[tauri::command]
+async fn update_download(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<String, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    // 直接从磁盘映像中运行，或被系统放在只读的临时位置运行时，无法替换自身
+    #[cfg(target_os = "macos")]
+    if let Ok(p) = std::env::current_exe() {
+        let p = p.to_string_lossy().to_string();
+        if p.contains("/AppTranslocation/") || p.starts_with("/Volumes/") {
+            return Err("请先把程序拖到“应用程序”文件夹，重新打开后再更新".into());
+        }
+    }
+    let updater = app
+        .updater_builder()
+        .configure_client(|c| c.connect_timeout(std::time::Duration::from_secs(20)).read_timeout(std::time::Duration::from_secs(40)))
+        .build()
+        .map_err(update_error)?;
+    let Some(update) = updater.check().await.map_err(update_error)? else {
+        return Err("更新包还没有发布完成，请稍后再试".into());
+    };
+    let mut got = 0usize;
+    let handle = app.clone();
+    let bytes = update
+        .download(
+            move |n, total| {
+                got += n;
+                let _ = handle.emit("update-progress", serde_json::json!({ "got": got, "total": total.unwrap_or(0) }));
+            },
+            || {},
+        )
+        .await
+        .map_err(update_error)?;
+    let version = update.version.clone();
+    *pending.0.lock().unwrap() = Some((update, bytes));
+    Ok(version)
+}
+
+#[tauri::command]
+async fn update_install(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<(), String> {
+    let Some((update, bytes)) = pending.0.lock().unwrap().take() else { return Err("请重新下载更新包".into()) };
+    update.install(bytes).map_err(update_error)?;   // Windows：启动安装程序后本程序随即退出，装完自动重新打开
+    app.request_restart();
+    Ok(())
+}
+
 #[tauri::command]
 fn file_exists(app: AppHandle, a: FileArgs) -> HashMap<String, bool> {
     let root = lib_root(&app, a.dir.as_deref().unwrap_or(""));
@@ -616,7 +701,7 @@ fn init_script(app: &AppHandle, data: &AppData) -> String {
         (Map::new(), Vec::new())
     } else if USE_SECRET_FILE {
         let (s, migrated) = read_secret_file(&secrets_path(data));
-        (s, SECRET_KEYS.iter().map(|k| k.to_string()).filter(|k| !migrated.contains(k)).collect())
+        (s, SECRET_KEYS.iter().map(|k| k.to_string()).filter(|k| !migrated.contains(k) && keychain_has(k)).collect())
     } else {
         (SECRET_KEYS.iter().map(|k| (k.to_string(), Value::String(read_secret(k)))).collect(), Vec::new())
     };
@@ -636,6 +721,8 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(PendingUpdate(Mutex::new(None)))
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             fs::create_dir_all(&dir)?;
@@ -697,7 +784,7 @@ fn main() {
             store_set, secret_set, secret_migrate, net_request, file_import, file_rename, file_exists, file_open, file_reveal,
             open_dir, file_trash, file_move, read_file, choose_dir, pick_files, save_file, save_bytes, confirm_dialog, smoke_report,
             note_create, note_write, note_read, dav_upload, dav_download, file_stat,
-            libdata_read, libdata_write, libdata_conflicts, open_release_page, ocr_image, smoke_progress
+            libdata_read, libdata_write, libdata_conflicts, open_release_page, update_download, update_install, ocr_image, smoke_progress
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

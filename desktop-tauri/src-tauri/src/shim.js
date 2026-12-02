@@ -45,6 +45,15 @@
     pickFilesAsFiles: async () => Promise.all((await inv('pick_files')).map(readAsFile)),
     confirm: message => inv('confirm_dialog', { message }),
     openReleasePage: url => inv('open_release_page', { url }),
+    // 应用内更新：download 下载并校验更新包（回调报告进度），install 安装并重启
+    update: {
+      download: async onProgress => {
+        const ev = window.__TAURI__ && window.__TAURI__.event;
+        const off = ev ? await ev.listen('update-progress', e => onProgress(e.payload)) : () => {};
+        try { return await inv('update_download'); } finally { off(); }
+      },
+      install: () => inv('update_install'),
+    },
     ocr: png => window.__TAURI_INTERNALS__.invoke('ocr_image', png),   // 系统自带的文字识别（macOS Vision / Windows OCR）
     saveFile: (name, content) => (content instanceof Uint8Array
       ? window.__TAURI_INTERNALS__.invoke('save_bytes', content, { headers: { 'x-name': encodeURIComponent(name) } })
