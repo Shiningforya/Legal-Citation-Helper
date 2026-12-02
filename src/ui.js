@@ -325,7 +325,7 @@ function showIntro() {
     el('ol', { class: 'intro-list' },
       item(1, 'PDF 识别的可靠程度', '识别结果会标出置信度，无法从文件中印证的字段标为“待确认”。扫描版 PDF 中没有文字信息，只能从文件名或 AI 推测，请勿过度依赖自动识别的结果。'),
       item(2, '联网核查（默认开启）', '信息不全或无法印证时，查询 Crossref、OpenAlex 的公开书目数据补全或印证，只发送标题、第一作者或 DOI；中文期刊收录有限。'),
-      item(3, 'AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。“AI 处理”由 AI 逐条拆解原文，缺少的信息再联网补全，单个引注与批量引注相同；“AI 补全”保留规则拆解的结果，只补缺少的信息。批量处理会花费较多 token，可在“设置 → AI 服务”查看用量。'),
+      item(3, 'AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。“AI 处理”由 AI 逐条拆解原文，并用规则核对、回填，缺少的信息再联网补全，单个引注与批量引注相同；“AI 补全”保留规则拆解的结果，只补缺少的信息。批量处理会花费较多 token，可在“设置 → AI 服务”查看用量。'),
       item(4, '请人工复核', '自动识别可能出错，建议人工复核，尤其是标为橙色、红色（置信度较低、待确认）的内容。')),
     el('div', { class: 'btns' },
       el('button', { class: 'btn', onclick: () => { close(); openSettings('ai'); } }, '去设置 AI'),
@@ -747,7 +747,7 @@ async function runQuickAI() {
     let known = null; try { known = X.parseAny(raw); } catch (e) { /* 忽略 */ }
     const check = !!mx || !!(known && known.conf !== 'low');
     let r = await aiDo(raw, check), intro = '', note = '';
-    if (check && r.lost && (mx || X.looksMixed(raw))) {   // 丢了内容：先由 AI 切分说明与引注，再拆解
+    if (check && (r.lost || r.kept) && (mx || X.looksMixed(raw))) {   // 丢了内容：先由 AI 切分说明与引注，再拆解
       const segs = await AI.segment(aiCfg(), raw.replace(/\s*\n\s*/g, ' ')).catch(() => null), cites = (segs || []).filter(g => g.kind === 'cite');
       if (cites.length > 1) { toBatch(); return; }
       const k = segs && segs.length > 1 ? segs.findIndex(g => g.kind === 'cite') : -1, m = k >= 0 ? { src: segs[k].src, intro: segs.slice(0, k).map(g => g.text).join('') + segs[k].pre, note: segs.slice(k + 1).map(g => g.text).join('') } : mx;
@@ -839,35 +839,61 @@ function addedFields(type, data, raw) {
     if (['select', 'check'].includes(f.kind) || ['lead', 'transfer', 'transferSep', 'intro', 'note'].includes(f.k) || !data[f.k]) continue;
     const v = String(data[f.k]);
     const bits = /author|translator|editor|proof|judge/.test(f.k) ? v.split(/[、,，;；&]|\band\b/).map(x => x.replace(/^\s*[〔\[［(（].{1,6}?[〕\]］)）]/, '').replace(/等$/, '')) : [v];
-    const ok = b => { const n = norm(b); if (!n || hay.includes(n)) return true; const ns = nums(b); return ns.length > 0 && !/[\p{L}]/u.test(String(b).replace(/[年月日卷期号第页至到and]/g, '')) && ns.every(k => hn.has(k)); };
+    const ok = b => { const n = norm(b), ns = nums(b); if (/^\d+$/.test(n)) return ns.every(k => hn.has(k)); if (!n || hay.includes(n)) return true; return ns.length > 0 && !/[\p{L}]/u.test(String(b).replace(/[年月日卷期号第页至到and]/g, '')) && ns.every(k => hn.has(k)); };
     if (!bits.every(ok)) out.push({ k: f.k, label: f.l.replace(/（.*/, ''), v });
   }
   return out;
 }
-/* “AI 处理”：由 AI 拆解原文，规则不参与拆解，也不用规则的结果替换；
+/* “AI 处理”：每条都由 AI 拆解，规则负责参考、回填和控制——
+ *   参考：规则的初步识别随原文一起交给 AI；
+ *   回填：规则已识别、AI 漏掉的字段补回；
+ *   控制：AI 改写成原文没有的内容、而规则从原文识别出的，按规则改回；AI 丢掉原文内容的，重做一次，仍丢失则保留规则的结果。
  * “AI 补全”：以规则拆解的结果为准，AI 只补缺少的字段。两者最后都联网查找仍缺少的信息。 */
 const aiMark = (x, raw) => Object.assign(x, { ai: true, via: 'AI 处理', conf: 'high', added: addedFields(x.type, x.data, raw) });
 const online = async x => (S.onlineCheck !== false && x.data.title && ON.needsCheck(x) ? ON.verify(x) : x);
 const asCite = x => U.toPlain(T.formatCitation(x.type, Object.assign({}, x.data, { lead: '', intro: '', note: '' }), opts()).text).replace(/[。.]+$/, '');
+/** 规则可靠识别的结果；不可靠时为 null */
+function ruleOf(raw) { let x = null; try { x = X.parseAny(raw); } catch (e) { /* 忽略 */ } return x && x.conf !== 'low' && T.TYPES[x.type] && X.saneCite(x, raw) ? x : null; }
+const hintOf = (raw, rule) => { if (rule) { const d = Object.assign({}, rule.data); delete d.transfer; return { type: rule.type, data: d }; } try { return X.parseLoose(raw); } catch (e) { return null; } };
 /** AI 拆解一条引注；“转引自”的两个文献分别拆解 */
-async function aiSplit(raw, remark) {
-  const sf = X.splitFrom(raw), x = await AI.parseText(aiCfg(), sf ? sf.head : raw, null, remark);
-  if (sf) { const y = await AI.parseText(aiCfg(), sf.tail, null); x.data.transfer = X.lostIn(sf.tail, y.type, y.data).cover < 0.6 ? sf.tail : asCite(y); }
+async function aiSplit(raw, rule, remark) {
+  const sf = X.splitFrom(raw), head = sf ? sf.head : raw, x = await AI.parseText(aiCfg(), head, hintOf(head, rule), remark);
+  if (sf) {
+    const r2 = ruleOf(sf.tail), y = await AI.parseText(aiCfg(), sf.tail, hintOf(sf.tail, r2));
+    if (r2) controlAI(y, r2, sf.tail);
+    const l = X.lostIn(sf.tail, y.type, y.data);
+    x.data.transfer = l.cover < 0.65 || l.nums.length || l.frags.length ? X.fromText(sf.tail) : asCite(y);
+  }
   const lead = X.stripLead(X.stripNumber(raw).body).lead;
   if (lead && !x.data.lead && !x.data.intro) x.data.lead = lead;
+  return rule ? controlAI(x, rule, raw) : x;
+}
+/** 用规则的结果控制 AI 的结果：改写的按原文改回，漏掉的补回 */
+function controlAI(x, rule, raw) {
+  const sure = new Set(addedFields(rule.type, rule.data, raw).map(a => a.k)), back = [];
+  for (const a of addedFields(x.type, x.data, raw)) if (rule.data[a.k] && !sure.has(a.k)) { x.data[a.k] = rule.data[a.k]; back.push(`${a.label}“${a.v}”`); }
+  for (const f of T.TYPES[x.type].fields) if ((x.type === rule.type || ['page', 'pin', 'lead', 'note', 'translators', 'transfer', 'authors', 'title', 'year', 'publisher'].includes(f.k)) && !x.data[f.k] && rule.data[f.k] && f.kind !== 'check' && !(f.k === 'lead' && x.data.intro)) x.data[f.k] = rule.data[f.k];
+  const nt = [];
+  if (back.length) nt.push('AI 写的' + back.join('、') + '与原文不符，已按原文改回');
+  if (x.type !== rule.type) nt.push(`AI 判断为“${T.TYPES[x.type].label}”，规则判断为“${T.TYPES[rule.type].label}”，请核对文献类型`);
+  x.notes = nt.concat(x.notes || []);
   return x;
 }
-/** AI 处理：原文有内容没写进字段时，请 AI 重新拆解一次；仍有遗漏的标出，由用户核对。check 为假时不检查（自然语言描述） */
+/** AI 处理一条引注。check 为假时不检查有没有丢内容（自然语言描述） */
 async function aiDo(raw, check = true) {
-  let x = await aiSplit(raw);
+  const rule = ruleOf(raw), bad = k => k.cover < 0.65 || k.nums.length || k.frags.length, lostNow = k => k.cover < 0.65 || k.frags.length > 0;
+  let x = await aiSplit(raw, rule);
   if (check) {
     let l = X.lostIn(raw, x.type, x.data);
-    const bad = k => k.cover < 0.65 || k.nums.length || k.frags.length;
+    const rl = rule && X.lostIn(raw, rule.type, rule.data);   // 规则的结果也没有写进去的，不算 AI 遗漏（如“[M]”后的地点、待核字样）
+    const extra = k => ({ cover: k.cover, nums: k.nums.filter(n => !rl || !rl.nums.includes(n)), frags: k.frags.filter(f => !rl || !rl.frags.includes(f)) });
+    l = extra(l);
     if (bad(l)) {
-      const y = await aiSplit(raw, '上一次拆解时' + (l.nums.length || l.frags.length ? `，原文中的“${l.frags.concat(l.nums).join('”“')}”没有写入任何字段` : '，原文中的不少文字没有写入任何字段') + '。请重新拆解，不要遗漏；确实不属于任何字段的，在 notes 里说明').catch(() => null), m = y && X.lostIn(raw, y.type, y.data);
+      const y = await aiSplit(raw, rule, '上一次拆解时' + (l.nums.length || l.frags.length ? `，原文中的“${l.frags.concat(l.nums).join('”“')}”没有写入任何字段` : '，原文中的不少文字没有写入任何字段') + '。请重新拆解，不要遗漏；确实不属于任何字段的，在 notes 里说明').catch(() => null), m = y && extra(X.lostIn(raw, y.type, y.data));
       if (m && (m.cover > l.cover + 0.01 || (m.cover > l.cover - 0.03 && m.nums.length + m.frags.length < l.nums.length + l.frags.length))) { x = y; l = m; }
     }
-    x.lost = l.cover < 0.65 || l.frags.length > 0;
+    x.lost = lostNow(l);
+    if (rule && x.lost && !lostNow(extra(rl))) return Object.assign({}, rule, { data: Object.assign({}, rule.data), kept: true, lost: false, added: [], notes: ['AI 的结果丢掉了原文中的部分内容，已保留规则处理的结果'].concat(rule.notes || []) });
     const nt = x.lost ? ['原文中的部分文字没有包含在结果里，请核对' + (l.frags.length ? '：' + l.frags.join('；') : '')] : l.nums.length ? [`原文中的“${l.nums.join('、')}”没有写入结果，请核对`] : [];
     x.notes = nt.concat(x.notes || []);
   }
@@ -884,21 +910,26 @@ async function aiFill(raw, rule) {
 /** 用 AI 处理脚注的一部分；fill 为真时只补全。含说明文字的由 AI 切分，说明原样保留，不会丢掉原文 */
 async function aiNotePart(p, mode, fill) {
   if (fill && p.via === 'parse' && !p.root) return aiFill(p.raw, { type: p.type, data: p.data });
-  const bySegs = segs => pool(segs.filter(x => x.kind === 'cite' && !(noteOver[mode].get(x.src) || {}).manual), 1, async g => { try { noteOver[mode].set(g.src, await aiDo(g.src)); } catch (e) { /* 这一段保持原来的结果 */ } })
-    .then(() => ({ segs, ai: true, lost: segs.some(g => g.kind === 'cite' && (noteOver[mode].get(g.src) || {}).lost), added: segs.flatMap(g => (g.kind === 'cite' && (noteOver[mode].get(g.src) || {}).added) || []) }));
-  if (p.root) {   // 规则已分出说明与引注的：由 AI 重新切分，与原文对不上时沿用原来的切分
-    const segs = (await AI.segment(aiCfg(), p.raw)) || X.segmentNote(p.raw);
-    if (!segs) throw new Error('这条含有说明文字，AI 没能完整保留原文，已保持不变');
-    return bySegs(segs);
-  }
-  const mixed = X.looksMixed(p.raw) && !/[\[［](?:J|M|N|D|C|R|EB|Z|S|P)(?:\/OL)?[\]］]/.test(p.raw);
-  if (p.via === 'fix' && mixed) {
-    const segs = await AI.segment(aiCfg(), p.raw);
-    if (!segs) throw new Error('这条含有说明文字，AI 没能完整保留原文，已保持不变');
-    return bySegs(segs);
-  }
+  const KEEP = '这条含有说明文字，AI 没能完整保留原文，已保持不变';
+  // 逐段由 AI 拆解引注；丢了内容的一段不采用，保持原来的结果
+  const bySegs = async segs => {
+    const cites = segs.filter(x => x.kind === 'cite');
+    for (const g of cites) if (!(noteOver[mode].get(g.src) || {}).manual) { try { const x = await aiDo(g.src); if (!x.kept && !x.lost) noteOver[mode].set(g.src, x); } catch (e) { /* 这一段保持原来的结果 */ } }
+    return { segs, ai: true, added: cites.flatMap(g => (noteOver[mode].get(g.src) || {}).added || []) };
+  };
+  // AI 切分说明与引注；AI 没切开、规则能切开的，按规则切
+  const split = async () => {
+    const own = X.segmentNote(p.raw), got = await AI.segment(aiCfg(), p.raw).catch(() => null);
+    const segs = got && !(own && got.some(g => g.kind === 'cite' && X.segmentNote(g.src))) ? got : own;
+    return segs && (segs.length > 1 || segs[0].pre) ? segs : null;
+  };
+  const mixed = p.root || (X.looksMixed(p.raw) && !/[\[［](?:J|M|N|D|C|R|EB|Z|S|P)(?:\/OL)?[\]］]/.test(p.raw));
+  let tried = false;
+  if (p.root || (p.via === 'fix' && mixed)) { tried = true; const segs = await split(); if (segs) return bySegs(segs); if (p.root) throw new Error(KEEP); }
   const x = await aiDo(p.raw);
-  if (x.lost && mixed) { const segs = await AI.segment(aiCfg(), p.raw).catch(() => null); if (segs && segs.length > 1) return bySegs(segs); }
+  if ((x.lost || x.kept) && mixed && !tried) { const segs = await split(); if (segs) return bySegs(segs); }
+  if (x.lost) throw new Error(mixed ? KEEP : 'AI 的结果丢掉了原文中的部分内容，已保持不变');
+  if (x.kept) throw new Error('AI 的结果丢掉了原文中的部分内容，已保留规则处理的结果');
   return x;
 }
 /** 把若干部分交给 AI，逐条套用结果 */
@@ -925,7 +956,7 @@ async function aiNotes(mode, parts, btn, fill) {
   });
   if (btn) spinOff(btn);
   // 书稿：AI 没有添加原文以外内容的，自动勾选采用；添加了内容的须人工核对后再勾选
-  if (mode === 'doc') docItems.forEach(it => { const ps = it.parts.map(p => (todo.has(p.rootKey) ? { okey: p.rootKey } : p)).filter(p => todo.has(p.okey) && noteOver.doc.has(p.okey)); if (!ps.length) return; if (ps.some(p => { const x = noteOver.doc.get(p.okey); return (x.added || []).length || x.lost; })) docUse.delete(it.n); else forceUse.add(it.n); });
+  if (mode === 'doc') docItems.forEach(it => { const ps = it.parts.map(p => (todo.has(p.rootKey) ? { okey: p.rootKey } : p)).filter(p => todo.has(p.okey) && noteOver.doc.has(p.okey)); if (!ps.length) return; if (ps.some(p => { const x = noteOver.doc.get(p.okey); return (x.added || []).length; })) docUse.delete(it.n); else forceUse.add(it.n); });
   applyNotes(mode, true);
   toast(fail ? `${list.length - fail} 条完成，${fail} 条失败：${msg}` : `AI 已处理 ${list.length} 条` + (extra ? `，其中 ${extra} 条补充了原文没有的信息，请核对` : ''), fail ? 7000 : 3500);
 }
@@ -1163,11 +1194,12 @@ function citeEditor({ title, parts, allowText, canReset, ai }) {
           const at = cur; busy = true; paint();
           try {
             const x = fill ? await aiFill(p.raw, { type: p.type, data: p.data }) : await aiDo(p.raw);
+            if (x.kept) throw new Error('AI 的结果丢掉了原文中的部分内容，已保留现有结果');
             Object.assign(st[at], { type: x.type, data: Object.assign({}, x.data), text: null, guess: false, dirty: true, notes: (x.lost ? ['如漏掉的是说明文字，关闭弹窗后用列表中的“AI 处理”可以保留说明'] : []).concat(x.added.length ? ['AI 补充，原文没有：' + x.added.map(a => a.label + '“' + a.v + '”').join('、') + '，请核对'] : []).concat(x.notes || []) });
           } catch (e) { toast(e.message); }
           busy = false; if (bg.isConnected) paint();
         } }, fill ? null : icon('spark'), busy && !fill ? 'AI 处理中…' : label);
-        btns.append(mk(false, 'AI 处理', 'btn ai', '由 AI 重新拆解原文，缺少的信息再联网查找'));
+        btns.append(mk(false, 'AI 处理', 'btn ai', '由 AI 重新拆解原文，并用规则核对，缺少的信息再联网查找'));
         if (p.text == null && !p.guess) btns.append(mk(true, 'AI 补全', 'btn', '保留现有字段，由 AI 和联网补上缺少的信息'));
       }
       if (p.text == null) btns.append(el('button', { class: 'btn ghost', title: '放弃这里的编辑，到“单个引注”中继续', onclick: () => { const d = Object.assign({}, p.data); close(null); loadIntoForm(p.type, d, p.raw || ''); } }, '在单个引注中打开'));
@@ -1343,7 +1375,7 @@ function renderPaste(box) {
     if (fixRaw && !noteHint.has(fixRaw)) acts.append(el('button', { class: 'btn ghost sm', onclick: ev => lookupOne(fixRaw, ev.target) }, '联网查找'));
     if (aiParts.length) {
       const busy = aiParts.every(p => aiBusy.has(p.okey) || aiBusy.has(p.rootKey)), again = aiParts.some(p => p.rootOver || (p.over && p.over.ai)), fillable = problemParts([it]).filter(p => p.via === 'parse' && !(p.over && p.over.ai));
-      acts.append(el('button', { class: 'btn ghost sm', title: '由 AI 重新拆解原文，缺少的信息再联网查找', disabled: busy, onclick: () => aiNotes(batchMode, asRoots(aiParts)) }, again ? 'AI 重试' : 'AI 处理'));
+      acts.append(el('button', { class: 'btn ghost sm', title: '由 AI 重新拆解原文，并用规则核对，缺少的信息再联网查找', disabled: busy, onclick: () => aiNotes(batchMode, asRoots(aiParts)) }, again ? 'AI 重试' : 'AI 处理'));
       if (fillable.length) acts.append(el('button', { class: 'btn ghost sm', title: '保留规则拆解的结果，由 AI 和联网补上缺少的信息', disabled: busy, onclick: () => aiNotes(batchMode, fillable, null, true) }, 'AI 补全'));
     }
     if (it.parts.some(p => p.over || p.rootOver)) acts.append(el('button', { class: 'btn ghost sm', title: '去掉手动、AI 或联网的修改，恢复自动处理的结果', onclick: () => { it.parts.forEach(p => { noteOver[batchMode].delete(p.okey); if (p.rootKey) noteOver[batchMode].delete(p.rootKey); }); applyNotes(batchMode, true); } }, '还原'));
