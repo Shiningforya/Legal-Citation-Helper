@@ -10,7 +10,7 @@
 const U = root.CiteUtil, X = root.CiteParse, T = root.CiteTypes;
 const { hasCJK, clean } = U;
 const OPEN = '《〈（(“「『［[【〔{', CLOSE = '》〉）)”」』］]】〕}';
-const norm = s => String(s || '').normalize('NFKC').replace(/[\s\p{P}\p{S}\u0001-\u0006]/gu, '').toLowerCase();
+const norm = s => String(s || '').normalize('NFKC').replace(/[\s\p{P}\p{S}\u0001-\u0006\u000e\u000f]/gu, '').toLowerCase();
 
 /** 按句切分（括号、书名号、引号之内不切） */
 function sentences(s) {

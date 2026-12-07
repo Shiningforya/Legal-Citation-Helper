@@ -41,6 +41,7 @@ const FMT_SETTINGS = [
   { k: 'cnKeep', l: '中文作者保留', opts: [['1', '1 位'], ['2', '2 位']] },
   { k: 'enTruncate', l: '外文作者超过三位时加 et al.', check: true, note: '第102条' },
   { k: 'enKeep', l: '外文作者保留', opts: [['1', '1 位'], ['2', '2 位']] },
+  { k: 'surnameCase', l: '外文文献中华人姓在前时的姓氏', opts: [['upper', '大写字母（ZHANG Li）'], ['smallcaps', '小型大写字母']], note: '第96条' },
   { k: 'enJournalStyle', l: '英文期刊卷次', opts: [['1', '73 Yale Law Journal 733 (1964)'], ['2', 'Stanford Law Review, Vol. 56:1, p. 1-73 (2003)']] },
   { k: 'titleCase', l: '英文标题实词首字母大写', check: true, note: '第103条' },
   { k: 'expandAbbr', l: '英文期刊缩写展开为全称', check: true, note: '第97条' },
@@ -53,7 +54,7 @@ const DEF_SET = Object.assign({}, T.DEFAULT_OPTS, { noteStyle: 'hex', shortStyle
   onlineCheck: true, libDir: '', nameTpl: '{作者}_{年份}_{主标题}', importMode: 'copy', renameOnImport: true, autoRename: true, noteOpen: 'app', noteDir: '笔记',
   updateCheck: !!D, libInFolder: false, davOn: false, davLink: null, davServer: '', davUser: '', davFolder: '法学引注助手', davEntries: true, davNotes: true, davFiles: false, davSettings: false, davAuto: 'off' });
 // 可同步的设置（不含本机路径、AI 与同步本身的设置）
-const SYNC_SET_KEYS = ['noteStyle', 'stripPRC', 'cnTruncate', 'cnKeep', 'enTruncate', 'enKeep', 'enJournalStyle', 'titleCase', 'expandAbbr', 'shortStyle', 'ibid', 'transferSep',
+const SYNC_SET_KEYS = ['surnameCase', 'noteStyle', 'stripPRC', 'cnTruncate', 'cnKeep', 'enTruncate', 'enKeep', 'enJournalStyle', 'titleCase', 'expandAbbr', 'shortStyle', 'ibid', 'transferSep',
   'theme', 'btMode', 'btRecite', 'btKeepNum', 'btStart', 'onlineCheck', 'bibGroup', 'bibSort', 'bibNum', 'bibRestart', 'bibHead', 'bibNumFmt', 'bibNumDigits', 'bibNumStart', 'nameTpl', 'importMode', 'renameOnImport', 'autoRename', 'noteOpen', 'noteDir'];
 const GEN_SETTINGS = [
   { group: '外观', items: [{ k: 'theme', l: '外观', opts: [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']] }] },
@@ -1259,7 +1260,7 @@ function citeEditor({ title, parts, allowText, canReset, ai }) {
     const first = body.querySelector('input,textarea,select'); if (first) first.focus({ preventScroll: true });
   });
 }
-const toStar = x => String(x || '').replace(/[\u0001\u0002]/g, '*').replace(/[\u0003\u0004]/g, '');
+const toStar = x => String(x || '').replace(/\u000e([^\u000f]*)\u000f/g, (m, t) => t.toUpperCase()).replace(/[\u0001\u0002]/g, '*').replace(/[\u0003\u0004]/g, '');
 const fromStar = x => String(x || '').replace(/\*([^*\n]+)\*/g, '\u0001$1\u0002');
 /** 未识别的引注：给编辑弹窗一个初步的字段 */
 function guessPart(raw) {
@@ -2347,7 +2348,7 @@ const GENERAL_RULES = [
   { t: '标题、摘要、关键词、作者介绍（第16—23条）', items: ['标题不用“A：B——C”式三重标题，不加引注。', '摘要200～300字，不分段，不用第一人称，不加引注；关键词3～5个，不带引号书名号。', '作者介绍写最主要身份和最高学位；一篇论文原则上只标注一个课题项目。'] },
   { t: '标点符号（第24条）', items: ['区分单书名号〈〉与尖括号<>、短横线-与一字线—、中圆点·与下脚点.；中英文标点不混用。', '序数括号后不加顿号；并列书名号间不加顿号；发文字号年份用六角括号〔〕。'] },
   { t: '统计数据（第92—94条）', items: ['除业内周知的事实外，统计数据应标明出处；自行检索计算的应说明来源和检索方法。', '精确程度应与样本和数据质量相称；图的标题在图下，表的标题在表上。'] },
-  { t: '外文文献通则（第95—98条）', items: ['外文文献信息一般不翻译；有中文译本的优先引用或提示中文译本。', '人名“名从主人”，按自然顺序，不写成“Alford, William P.”；华人作者姓在前的，姓氏大写或小型大写，如 HE Haibo。', '报刊名称一般写全称，慎用简称。'] },
+  { t: '外文文献通则（第95—98条）', items: ['外文文献信息一般不翻译；有中文译本的优先引用或提示中文译本。', '人名“名从主人”，按自然顺序，不写成“Alford, William P.”；华人作者姓在前的，姓氏大写或小型大写，如 HE Haibo。', '报刊名称一般写全称，慎用简称。'], ex: () => [['ZHANG Li', 'HE Haibo', 'SHANG-GUAN Piliang'].map(n => U.toHTML(P.fmtWesternPeople(P.parseWesternPeople(n), 'en', null, opts()))).join('；')] },
 ];
 /** 在已排好格式的示例中高亮搜索词（只改文字，不动斜体等格式） */
 function markIn(node, q) {
@@ -2361,7 +2362,7 @@ function renderRules() {
   const q = $('#ruleSearch').value.trim();
   const box = $('#ruleList2'); box.innerHTML = '';
   const hl = s => { const h = esc(s); return q ? h.split(esc(q)).join('<mark>' + esc(q) + '</mark>') : h; };
-  const secs = GENERAL_RULES.map(g => ({ title: g.t, items: g.items, ex: g.ex || [] }));
+  const secs = GENERAL_RULES.map(g => ({ title: g.t, items: g.items, ex: typeof g.ex === 'function' ? g.ex() : g.ex || [] }));
   for (const id of T.ORDER) { const t = T.TYPES[id]; secs.push({ title: t.label, sub: t.group, items: t.rules, ex: [T.formatCitation(id, t.example, opts()).html], type: id }); }
   let shown = 0;
   for (const s of secs) {

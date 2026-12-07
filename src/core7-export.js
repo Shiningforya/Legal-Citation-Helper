@@ -88,11 +88,12 @@ function bibHTML(secs) {
 /** Markdown：斜体用 *…*，编号中的方括号转义，避免被当作链接 */
 const mdEsc = s => String(s).replace(/([\\`*_[\]<>#|])/g, '\\$1');
 function richToMd(t) {
-  let out = '', it = false;
+  let out = '', it = false, caps = false;
   for (const ch of String(t || '')) {
     if (ch === '\u0001') { out += '*'; it = true; } else if (ch === '\u0002') { out += '*'; it = false; }
     else if (ch === '\u0003') out += '<sup>'; else if (ch === '\u0004') out += '</sup>';
-    else out += mdEsc(ch);
+    else if (ch === '\u000e') caps = true; else if (ch === '\u000f') caps = false;
+    else out += mdEsc(caps ? ch.toUpperCase() : ch);
   }
   return out;
 }
@@ -170,16 +171,17 @@ function zipReplace(buf, repl) {
 const xesc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 /** 带斜体、上标标记的文字 → w:r 片段；base 为基础 rPr 内容 */
 function richRuns(text, base) {
-  const out = []; let buf = '', it = false, sp = false;
+  const out = []; let buf = '', it = false, sp = false, kc = false;
   const flush = () => {
     if (!buf) return;
-    const rpr = (base || '') + (it ? '<w:i/><w:iCs/>' : '') + (sp ? '<w:vertAlign w:val="superscript"/>' : '');
+    const rpr = (base || '') + (it ? '<w:i/><w:iCs/>' : '') + (kc ? '<w:smallCaps/>' : '') + (sp ? '<w:vertAlign w:val="superscript"/>' : '');
     out.push('<w:r>' + (rpr ? '<w:rPr>' + rpr + '</w:rPr>' : '') + '<w:t xml:space="preserve">' + xesc(buf) + '</w:t></w:r>');
     buf = '';
   };
   for (const ch of String(text || '')) {
     if (ch === '\u0001' || ch === '\u0002') { flush(); it = ch === '\u0001'; }
     else if (ch === '\u0003' || ch === '\u0004') { flush(); sp = ch === '\u0003'; }
+    else if (ch === '\u000e' || ch === '\u000f') { flush(); kc = ch === '\u000e'; }
     else buf += ch;
   }
   flush();

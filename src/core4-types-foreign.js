@@ -522,7 +522,7 @@ def('jp_case', {
 });
 
 /* ---------- 统一出口：格式化一条引注 ---------- */
-const DEFAULT_OPTS = { cnTruncate: true, cnKeep: 2, enTruncate: true, enKeep: 1, titleCase: true, expandAbbr: true, stripPRC: true, enJournalStyle: '1', transferSep: '。' };
+const DEFAULT_OPTS = { surnameCase: 'upper', cnTruncate: true, cnKeep: 2, enTruncate: true, enKeep: 1, titleCase: true, expandAbbr: true, stripPRC: true, enJournalStyle: '1', transferSep: '。' };
 function makeCtx(opts) {
   const warns = [];
   const push = lv => (m, r) => { if (!warns.some(w => w.m === m)) warns.push({ lv, m, r }); };

@@ -135,10 +135,29 @@ const LANG_JOIN = {
   it: { two: ' e ', last: ' e ', etal: ' et al.' },
   ru: { two: ' и ', last: ' и ', etal: ' и др.' },
 };
+/* 第96条：外文文献中华人姓在前、名在后的，姓氏用大写字母或小型大写字母（ZHANG Li），名的拼音合写为一个单词，复姓加连接号 */
+const PY = "(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?(?:iang|iong|uang|ueng|ang|eng|ing|ong|ian|iao|uai|uan|ai|ei|ao|ou|an|en|er|ia|ie|in|iu|ua|uo|ui|un|ue|a|o|e|i|u)";
+const PY_WORD = new RegExp('^(?:' + PY + '){1,3}$', 'i'), PY_ONE = new RegExp('^' + PY + '$', 'i');
+const CN_SURNAMES = new Set(('wang li zhang liu chen yang huang zhao wu zhou xu sun ma zhu hu guo he gao lin luo zheng liang xie song tang han feng deng cao peng zeng xiao tian dong pan yuan cai jiang yu du ye cheng wei su lu ding ren shen yao jin fu zhong cui tan liao fan wan qian dai mo kong bai qin shi qiu xiong mao hao gu meng long duan lei hou shao wen tao yan qi kang ni xia zou mei shang ou yin fang hong lv lyu jia ji yi bao zhan niu').split(' '));
+/** 姓氏为大写字母的写法：ZHANG Li、SHANG-GUAN Piliang */
+const SURNAME_FIRST = /^([A-Z][A-Z'’]+(?:-[A-Z][A-Z'’]+)?)\s+([A-Z][a-z'’\-]+.*)$/;
+const capWord = w => w.toLowerCase().replace(/(^|-)([a-z])/g, (m, a, b) => a + b.toUpperCase());
+function cnNameStyle(n, opts) {
+  const m = n.match(SURNAME_FIRST);
+  if (!m || !opts || opts.surnameCase !== 'smallcaps') return n;
+  return U.sc(capWord(m[1])) + ' ' + m[2];
+}
+/** 像是姓在前、但姓氏没有大写的华人姓名（He Haibo）：提示，不改 */
+function looksCnSurnameFirst(n) {
+  const w = n.split(/\s+/);
+  return w.length === 2 && CN_SURNAMES.has(w[0].toLowerCase().replace(/-.*/, '')) && /^[A-Z][a-z]+$/.test(w[0]) && /^[A-Z][a-z\-]+$/.test(w[1]) && PY_WORD.test(w[1].replace(/-/g, '')) && !(CN_SURNAMES.has(w[1].toLowerCase()) && PY_ONE.test(w[1]));
+}
 function fmtWesternPeople(p, lang, ctx, opts) {
   opts = opts || {};
   const J = LANG_JOIN[lang] || LANG_JOIN.en;
-  let list = p.list.slice(), etal = p.etal;
+  const odd = p.list.filter(looksCnSurnameFirst);
+  if (odd.length && ctx) ctx.warn(`“${odd.join('”“')}”如果是姓在前的华人姓名，姓氏应大写或用小型大写，如“${odd[0].split(/\s+/)[0].toUpperCase()} ${odd[0].split(/\s+/)[1]}”；名在前的请忽略`, '第96条');
+  let list = p.list.map(n => cnNameStyle(n, opts)), etal = p.etal;
   if (!list.length) return '';
   if (opts.enTruncate !== false && list.length > 3) {
     const keep = opts.enKeep || 1;
@@ -153,6 +172,7 @@ function fmtWesternPeople(p, lang, ctx, opts) {
   return s;
 }
 function surname(n) {
+  const k = clean(n).match(SURNAME_FIRST); if (k) return capWord(k[1]);   // 姓在前：ZHANG Li
   const parts = clean(n).split(/\s+/);
   let i = parts.length - 1;
   while (i > 0 && PARTICLES.test(parts[i - 1])) i--;

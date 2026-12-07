@@ -5,15 +5,17 @@
 (function (root) {
 'use strict';
 
-/* ---------- 富文本标记：斜体 / 上标 ---------- */
-const I0 = '\u0001', I1 = '\u0002', S0 = '\u0003', S1 = '\u0004';
+/* ---------- 富文本标记：斜体 / 上标 / 小型大写 ---------- */
+const I0 = '\u0001', I1 = '\u0002', S0 = '\u0003', S1 = '\u0004', K0 = '\u000e', K1 = '\u000f';
+const sc = s => (s ? K0 + s + K1 : '');   // 小型大写（第96条）：纯文本中写作全部大写
 const ital = s => (s ? I0 + s + I1 : '');
 const sup = s => S0 + s + S1;
-const toPlain = s => String(s || '').replace(/[\u0001-\u0004]/g, '');
+const toPlain = s => String(s || '').replace(/\u000e([^\u000f]*)\u000f/g, (m, t) => t.toUpperCase()).replace(/[\u0001-\u0004\u000e\u000f]/g, '');
 const escHTML = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const toHTML = s => escHTML(s || '')
   .replace(/\u0001/g, '<i>').replace(/\u0002/g, '</i>')
-  .replace(/\u0003/g, '<sup>').replace(/\u0004/g, '</sup>');
+  .replace(/\u0003/g, '<sup>').replace(/\u0004/g, '</sup>')
+  .replace(/\u000e/g, '<span style="font-variant:small-caps">').replace(/\u000f/g, '</span>');
 
 const CJK_RE = /[㐀-鿿豈-﫿]/;
 const hasCJK = s => CJK_RE.test(s || '');
@@ -355,7 +357,7 @@ function diffChars(a, b) {
 }
 
 root.CiteUtil = {
-  I0, I1, S0, S1, ital, sup, toPlain, toHTML, escHTML, hasCJK, clean, cnToInt, CNNUM, toRoman,
+  I0, I1, S0, S1, K0, K1, ital, sup, sc, toPlain, toHTML, escHTML, hasCJK, clean, cnToInt, CNNUM, toRoman,
   parseDate, cnDate, enDate, frDate, itDate, dotDate, isoDate, jpDate, yearOf, EN_MONTHS,
   volHint, splitPlusPages, plusNote, cnText, cnTitle, stripBook, stripQuote, stripEnd, normRange, pagesCN, pagesEN,
   parseEdition, ordinal, edCN, edEN, edFR, edDE, edIT, edRU, volCN,
