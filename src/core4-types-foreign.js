@@ -541,7 +541,10 @@ function pageHint(t, d, ctx) {
   if (!/^(book|article)$/.test(t.lit || '') || t.cat === 'web' || ctx.opts.bib) return;
   const k = t.fields.some(f => f.k === 'pin') ? 'pin' : t.fields.some(f => f.k === 'page') ? 'page' : null;
   if (!k || clean(d[k])) return;
-  if (k === 'pin' && clean(d.first)) ctx.warn('只有文章的首页或起止页，没有所引页码：引用特定内容须标明所引页码' + (d.lead ? '；概括引用的可不标' : ''), t.lang === 'en' ? '第105、107条' : '第48条');
+  if (k === 'pin' && clean(d.first)) {
+    const fp = U.normRange(clean(d.first)), style = clean(d.style) || ctx.opts.enJournalStyle || '1', range = /-/.test(fp) && style === '1';
+    ctx.warn((range ? `“${fp}”是文章的起止页，按第105条第一种写法只写首页“${fp.split('-')[0]}”${clean(d.issue) ? '，期号不写' : ''}；如需写出起止页，可在设置中改用第二种写法。` : '') + '没有所引页码：引用文章特定内容时，在首页后写所引页码' + (d.lead ? '；概括引用的可不标' : ''), '第105、107条');
+  }
   else ctx.warn(d.lead ? '未标页码：概括引用可不标；引用具体内容时请补充' : '未标页码：引用特定内容须标明页码', t.lang === 'en' ? '第107条' : '第48条');
 }
 function formatCitation(type, data, opts) {

@@ -350,11 +350,10 @@ const INTRO_KEY = (() => { let h = 5381; for (const ch of JSON.stringify(INTRO))
 function showIntro() {
   if ($('.intro-bg')) return;
   const bg = el('div', { class: 'cf-bg intro-bg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'introTitle' });
-  const seen = store.get('introSeen', false), renewed = !!seen && seen !== INTRO_KEY;
   const close = () => { store.set('introSeen', INTRO_KEY); document.removeEventListener('keydown', onKey); bg.remove(); };
   const onKey = e => { if (e.key === 'Escape') close(); };
   const box = el('div', { class: 'cf intro', tabindex: '-1' },
-    el('h3', { id: 'introTitle' }, renewed ? '注意事项（内容有更新）' : '注意事项'),
+    el('h3', { id: 'introTitle' }, '注意事项'),
     el('ol', { class: 'intro-list' }, INTRO.map(([t, d]) => el('li', {}, el('strong', {}, t), el('span', {}, d)))),
     el('div', { class: 'btns' },
       el('button', { class: 'btn', onclick: () => { close(); openSettings('ai'); } }, '去设置 AI'),
@@ -474,7 +473,7 @@ function updateSettings() {
   return [
     el('div', { class: 'group-title', text: '检查更新' }),
     el('div', { class: 'group' },
-      cellFor({ k: 'updateCheck', l: '自动检查更新', check: true, note: '每天最多一次' }, () => { if (S.updateCheck) checkUpdate(false); }),
+      cellFor({ k: 'updateCheck', l: '自动检查更新', check: true }, () => { if (S.updateCheck) checkUpdate(false); }),
       el('div', { class: 'cell' }, el('span', { class: 'lab' }, '当前版本'), el('span', { class: 'grow' }, APP_VERSION), btn, res),
       newRow),
     el('p', { class: 'group-note', text: '检查时只访问本项目在 GitHub、Gitee 的发布页，自动使用较快的线路，不发送任何个人信息。有新版本时在页面顶部和这里提示，由你决定是否' + (canSelfUpdate() ? '更新。' : '下载。') }),
@@ -504,11 +503,6 @@ async function latestRelease() {
 }
 /** 检查更新；manual 为真时忽略“每天一次”和“忽略此版本”；inSettings 为真时结果直接显示在设置中，不弹出顶部提示 */
 async function checkUpdate(manual, inSettings) {
-  if (!manual && Date.now() - store.get('updLast', 0) < 20 * 3600000) {   // 不必再联网：用上次查到的结果
-    const k = store.get('updLatest', null);
-    if (k && k.version && verCmp(k.version, APP_VERSION) > 0 && !inSettings && store.get('updSkip', '') !== k.version) showUpdate(k.version, k.url, k.notes || '');
-    return {};
-  }
   try {
     const j = await latestRelease();
     store.set('updLast', Date.now());

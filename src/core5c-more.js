@@ -112,7 +112,7 @@ function parseENMore(s0) {
   // 期刊（带起止页、期号）：…, 137(2) Journal of Financial Economics 353–370 (2020)
   if ((m = s.match(/^(.+?),\s+(\d{1,4})(?:\s?\((\d+(?:[-–\/]\d+)?)\))?\s+([A-Z][^,]*?)\s+(\d+)\s*[-–—]\s*(\d+)\s+\((\d{4})\)$/))) {
     const h = enHead(m[1]);
-    return { type: 'en_article', data: { authors: h.authors, title: h.title.replace(/^[‘“"']|[’”"']$/g, ''), volume: m[2], issue: m[3] || '', journal: m[4], first: m[5] + '-' + m[6], year: m[7] }, conf: 'high', via: 'Bluebook / 卷次写法①', notes: [`“${m[5]}-${m[6]}”是文章起止页，写法①只写首页；引用特定内容请填写“所引页码”`] };
+    return { type: 'en_article', data: { authors: h.authors, title: h.title.replace(/^[‘“"']|[’”"']$/g, ''), volume: m[2], issue: m[3] || '', journal: m[4], first: m[5] + '-' + m[6], year: m[7] }, conf: 'high', via: 'Bluebook / 卷次写法①' };
   }
   // OSCOLA 出版信息：(3rd edn, OUP 2017)
   const pub = s.match(/^(.+?)\s+\((?:(\d+)(?:st|nd|rd|th|d)\s+ed(?:n|\.)?,?\s+)?([A-Z][^()]*?),?\s+(\d{4})\)(?:,?\s+(.+))?$/);

@@ -888,8 +888,10 @@ function fixText(input, opts) {
 /* =================== 再次引用（第13、101、122、128、134、150条） =================== */
 function keyOf(type, d) {
   const norm = x => clean(x).toLowerCase().replace(/[\s《》〈〉“”"'‘’「」『』*_，,。.:：；;！!？?\-—（）()［］\[\]·]/g, '');
-  const t = T.TYPES[type]; if (!t || !t.lit) return null;
-  const title = d.title || d.name || '';
+  const t = T.TYPES[type]; if (!t) return null;
+  // 外文法规、案例（第101条第2款）：按名称认定同一文献
+  if (!t.lit) return t.lang !== 'zh' && /^(law|case)$/.test(t.cat) && clean(d.name || d.caseName) ? t.lang + '|' + type + '|' + norm(d.name || d.caseName) + '|' + norm(d.number || d.cite || d.no || '') : null;
+  const title = d.title || d.name || d.work || '';
   if (!clean(title)) return null;
   return t.lang + '|' + norm(d.authors || d.reporter || '') + '|' + norm(title);
 }
@@ -898,44 +900,58 @@ function mainTitle(t) {
   const m = s.match(/^(.+?)(?:——|—|：|:\s)/);
   return m && m[1].length >= 2 ? m[1].replace(/[？?]$/, '？') : s;
 }
-function shortCite(type, d, refNo, opts, isIbid) {
+/** 再次引用的略写。ctx：{ sameName: 同姓氏有不同的人, manyWorks: 同一作者有多篇文献 }（第101条） */
+function shortCite(type, d, refNo, opts, isIbid, ctx) {
   const t = T.TYPES[type];
   const lang = t.lang;
+  ctx = ctx || {};
   const ref = U.refMark(refNo, opts.noteStyle);
   if (lang === 'zh') {
     const pg = U.pagesCN(d.page);
     if (isIbid) return '同上注' + (pg ? '，' + pg : '') + '。';
     if (t.lit === 'report') return '同前注' + ref + '，' + (clean(d.reporter) ? cnText(d.reporter) + '：' : '') + '《' + U.cnTitle(d.title) + '》' + (pg ? '，' + pg : '') + '。';
-    const au = P.shortCNPeople(type === 'cn_chapter' || type === 'cn_article' || type === 'cn_book' ? d.authors : d.authors);
+    const au = P.shortCNPeople(d.authors);
     let part;
     if (opts.shortStyle === 'kind' && au) part = au + (t.lit === 'book' ? '书' : '文');
     else part = (au ? au + '：' : '') + '《' + U.cnTitle(mainTitle(d.title)) + '》';
     return '同前注' + ref + '，' + part + (pg ? '，' + pg : '') + '。';
   }
+  const people = P.parseWesternPeople(d.authors);
   if (lang === 'en') {
-    const pg = U.pagesEN(type === 'en_article' ? d.pin : d.page);
-    if (isIbid) return 'Ibid.' + (pg ? ', ' + pg.replace(/^(\d)/, 'p. $1') : '');
-    const p = P.parseWesternPeople(d.authors);
-    const sn = p.list.map(P.surname);
-    const au = sn.length > 2 || p.etal ? sn[0] + ' et al.' : sn.join(' & ');
-    return (au ? au + ', ' : '') + (au ? '' : U.ital(mainTitle(d.title)) + ', ') + 'supra note ' + refNo + (pg ? ', ' + pg.replace(/^(\d)/, 'p. $1') : '') + '.';
+    const pin = U.pagesEN(type === 'en_article' ? d.pin : type === 'en_statute' ? d.section : type === 'en_case' ? d.pin : d.page);
+    const pg = pin ? (/^\d/.test(pin) && !/^en_(statute|case)$/.test(type) ? 'p. ' + pin : pin) : '';
+    if (isIbid) return 'Ibid.' + (pg ? ', ' + pg + '.' : '');
+    if (type === 'en_statute') {   // 第101条第2款：只写名称；第一次出现时标了首字母缩写的，只写缩写
+      const ab = (clean(d.name).match(/\(([A-Z][A-Za-z]{1,10})\)\s*$/) || [])[1];
+      return (ab || clean(d.name).replace(/^The\s+/, '')) + (clean(d.section) ? ', ' + clean(d.section).replace(/^Art\.\s*/, 'art. ') : '') + '.';
+    }
+    if (type === 'en_case' || type === 'en_intlcase') return U.ital(clean(d.name)) + (pg ? ', ' + pg : '') + '.';
+    const sn = people.list.map(x => (ctx.sameName ? x : P.surname(x)));
+    const au = sn.length > 2 || people.etal ? sn[0] + ' et al.' : sn.join(' & ');
+    const ttl = !au || ctx.manyWorks ? U.ital(mainTitle(d.title)) + ', ' : '';
+    return (au ? au + ', ' : '') + ttl + 'supra note ' + refNo + (pg ? ', ' + pg : '') + '.';
   }
   if (lang === 'ja') {
     const pg = clean(d.page) ? clean(d.page) + '頁' : '';
     if (isIbid) return (t.lit === 'book' ? '同書' : '同論文') + pg + '。';
     return clean(d.authors).split(/[＝、]/)[0] + '・前掲注' + ref + pg + '。';
   }
-  if (lang === 'de') {
-    const p = P.parseWesternPeople(d.authors);
-    const sn = p.list.map(P.surname).join('/');
-    return (sn || clean(d.title)) + ' (Fn. ' + refNo + ')' + (clean(d.page) ? ', ' + clean(d.page) : '') + '.';
+  if (lang === 'de') {   // 第128条：Roxin (Fn. 19), S. 101.；评注：Schwab, in Münchener Kommentar BGB (Fn. 5), § 817 Rn. 9.
+    const sn = people.list.map(P.surname).join('/');
+    const loc = clean(d.page) ? (/^\d/.test(clean(d.page)) ? 'S. ' + U.normRange(clean(d.page)) : clean(d.page)) : '';
+    const head = (sn || clean(d.title)) + (type === 'de_commentary' && clean(d.work) ? ', in ' + clean(d.work) : '');
+    return head + ' (Fn. ' + refNo + ')' + (loc ? ', ' + loc : '') + '.';
   }
-  if (lang === 'fr' || lang === 'it') {
-    const p = P.parseWesternPeople(d.authors);
-    const n = p.list[0] || '';
+  if (lang === 'fr' || lang === 'it') {   // 第122、134条
+    const n = people.list[0] || '';
     const ini = n ? n.split(/\s+/)[0].charAt(0) + '. ' + P.surname(n) : '';
-    if (isIbid) return 'Ibid.' + (clean(d.page) ? ', ' + U.pagesEN(d.page) : '') + '.';
+    if (isIbid) return 'Ibid.' + (clean(d.page) ? ', ' + U.pagesEN(d.page) + '.' : '');
     return [ini, U.ital(mainTitle(d.title)), lang === 'fr' ? 'op. cit.' : 'cit.', U.pagesEN(d.page)].filter(Boolean).join(', ') + '.';
+  }
+  if (lang === 'ru') {   // 第142条：См. прим. 6. Жалинский книги. С. 88.
+    const sn = people.list.map(P.surname).join(', ');
+    const pg = clean(d.page) ? 'С. ' + U.normRange(clean(d.page).replace(/^[сcСC]\.\s*/, '')) + '.' : '';
+    return ['См. прим. ' + refNo + '.', (sn ? sn + ' ' : '') + (t.lit === 'book' ? 'книги' : 'статьи') + '.', pg].filter(Boolean).join(' ');
   }
   return null;
 }
@@ -967,6 +983,10 @@ function processBatch(text, opts) {
   if (st && st.length) lines = st.map(r => ({ structured: r }));
   else lines = String(text || '').split(/\r?\n/).map(clean).filter(Boolean).map(l => ({ line: l }));
   const seen = new Map();   // key -> 首次出现的注号
+  const bySur = new Map();   // 外文作者姓氏 -> { names: Set, works: Set }
+  const surOf = (type, d) => (T.TYPES[type].lang === 'zh' || T.TYPES[type].lang === 'ja' ? [] : P.parseWesternPeople(d.authors).list);
+  const noteAuthors = (type, d) => { const k = keyOf(type, d); for (const n of surOf(type, d)) { const s = P.surname(n), r = bySur.get(s) || { names: new Set(), works: new Set() }; r.names.add(n); if (k) r.works.add(k); bySur.set(s, r); } };
+  const authorCtx = (type, d) => { const ns = surOf(type, d).map(n => bySur.get(P.surname(n))).filter(Boolean); return { sameName: ns.some(r => r.names.size > 1), manyWorks: ns.some(r => r.works.size > 1) }; };
   let prevKey = null;
   let idx = 0;
   for (const L of lines) {
@@ -1028,13 +1048,14 @@ function processBatch(text, opts) {
     // 再次引用
     let ibidApplied = false;
     if (opts.recite) {
+      parts.forEach(p => { if (p.via === 'parse') noteAuthors(p.type, p.data); });
       parts.forEach(p => {
         if (p.via !== 'parse') return;
         const k = keyOf(p.type, p.data);
         if (!k) return;
         if (seen.has(k)) {
           const isIbid = opts.ibid !== false && parts.length === 1 && prevKey === k;
-          const sc = shortCite(p.type, Object.assign({}, p.data), seen.get(k), opts, isIbid);
+          const sc = shortCite(p.type, Object.assign({}, p.data), seen.get(k), opts, isIbid, authorCtx(p.type, p.data));
           if (sc) {
             p.full = p.text;
             p.text = (p.pre || '') + (p.data.lead && !isIbid && T.TYPES[p.type].lang === 'zh' ? p.data.lead : '') + sc;
