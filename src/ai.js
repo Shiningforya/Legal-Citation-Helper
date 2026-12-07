@@ -7,53 +7,51 @@
 const X = root.CiteParse;
 
 /* 默认模型（2026 年 12 月据各家官方文档核对）。
- * caps(model)：已知的思考档位 { off: 能否关闭, levels: 服务商的档位名（空数组表示只有开关）, known }；
- * 能从接口读到档位的，以读到的为准（见 readCaps）；params(model, lv)：某一档对应的参数，lv 为 'off' 或服务商的档位名、'on' */
-const LMH = ['low', 'high', 'max'], OPEN = ['low', 'medium', 'high', 'xhigh', 'max'];
+ * 思考强度只按各家接口的参数写法处理，不按具体模型列表：think(lv) 给出某一档的参数，
+ * lv 为 'off'（关闭）、'on'（开启、不指定强度）或强度名（low、medium、high、xhigh、max 等）。
+ * 服务商不接受时，按“哪个接近选哪个”依次换档；能从接口读到档位的（readCaps），直接选最接近的一档。 */
 const PROVIDERS = {
   deepseek: { label: 'DeepSeek', proto: 'openai', base: 'https://api.deepseek.com/v1', model: 'deepseek-flash', models: ['deepseek-flash', 'deepseek-v4-pro'], keyHint: 'sk-…',
-    caps: m => ({ off: true, levels: LMH, known: /^deepseek-(flash|v4)/.test(m) }), params: (m, lv) => (lv === 'off' ? { thinking: { type: 'disabled' } } : Object.assign({ thinking: { type: 'enabled' } }, lv === 'on' ? {} : { reasoning_effort: lv })) },
+    think: lv => (lv === 'off' ? { thinking: { type: 'disabled' } } : Object.assign({ thinking: { type: 'enabled' } }, lv === 'on' ? {} : { reasoning_effort: lv })) },
   qwen: { label: '通义千问（阿里云百炼）', proto: 'openai', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-flash', models: ['qwen3.8-flash', 'qwen3.7-plus', 'qwen3.8-max', 'qwen-flash', 'qwen-plus'], keyHint: 'sk-…',
-    caps: m => ({ off: !/qwq|deepseek-r1|glm-5\.3|thinking/i.test(m), levels: [], known: /^qwen/.test(m) }), params: (m, lv) => ({ enable_thinking: lv !== 'off' }) },
+    think: lv => ({ enable_thinking: lv !== 'off' }) },
   moonshot: { label: 'Kimi（月之暗面）', proto: 'openai', base: 'https://api.moonshot.cn/v1', model: 'kimi-k3.1-pro', models: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'], keyHint: 'sk-…', noTemp: true,
-    caps: m => ({ off: false, levels: LMH, known: /^kimi-k3/.test(m) }), params: (m, lv) => (lv === 'off' || lv === 'on' ? {} : { reasoning_effort: lv }) },
+    think: lv => (lv === 'off' ? { thinking: { type: 'disabled' } } : lv === 'on' ? {} : { reasoning_effort: lv }) },
   zhipu: { label: '智谱 GLM', proto: 'openai', base: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.7-flash', models: ['glm-4.7-flash', 'glm-5.3-flash', 'glm-5.3', 'glm-5.4'], keyHint: '',
-    caps: m => (/^glm-5\.[34]/i.test(m) ? { off: false, levels: LMH, known: true } : /^glm-5\.2/i.test(m) ? { off: true, levels: ['high', 'max'], known: true } : { off: true, levels: [], known: /^glm-(4\.[5-9]|5)/i.test(m) }), params: (m, lv) => (lv === 'off' ? { thinking: { type: 'disabled' } } : /^glm-5\.[34]/i.test(m) ? (lv === 'on' ? {} : { reasoning_effort: lv }) : Object.assign({ thinking: { type: 'enabled' } }, lv === 'on' ? {} : { reasoning_effort: lv })) },
+    think: lv => (lv === 'off' ? { thinking: { type: 'disabled' } } : Object.assign({ thinking: { type: 'enabled' } }, lv === 'on' ? {} : { reasoning_effort: lv })) },
   openai: { label: 'OpenAI', proto: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-6-luna', models: ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.2-astra'], keyHint: 'sk-…', noTemp: true,
-    caps: m => ({ off: !/^gpt-6-astra|^gpt-6\.[12]-/i.test(m), levels: OPEN, known: /^gpt-6/i.test(m) }), params: (m, lv) => (lv === 'on' ? {} : { reasoning_effort: lv === 'off' ? 'none' : lv }) },
+    think: lv => (lv === 'on' ? {} : { reasoning_effort: lv === 'off' ? 'none' : lv }) },
   anthropic: { label: 'Anthropic', proto: 'anthropic', base: 'https://api.anthropic.com', model: 'claude-haiku-5-5', models: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'], keyHint: 'sk-ant-…',
-    caps: m => ({ off: /haiku-5-5/.test(m) ? 'disabled' : /sonnet-5-5/.test(m) ? 'between_tools' : false, levels: ['low', 'medium', 'high', 'max'], known: /^claude-(haiku|sonnet|opus)-5-5/.test(m) }), params: (m, lv) => ({ effort: lv === 'off' || lv === 'on' ? 'low' : lv }) },
+    think: lv => (lv === 'off' ? { effort: 'low', thinking: { type: 'disabled' } } : lv === 'on' ? {} : { effort: lv }) },
   custom: { label: '自定义（OpenAI 兼容接口）', proto: 'openai', base: 'http://localhost:11434/v1', model: '', models: [], keyHint: '本地服务可留空',
-    caps: () => ({ off: null, levels: LMH, known: false }), params: (m, lv) => (lv === 'off' || lv === 'on' ? {} : { reasoning_effort: lv }) },
+    think: lv => (lv === 'off' || lv === 'on' ? {} : { reasoning_effort: lv }) },
 };
-const LEVEL_NAME = { off: '关闭', low: '低', high: '高', max: '最高' };
-const NEAR = { low: ['low', 'minimal', 'medium', 'high', 'xhigh', 'max'], high: ['high', 'medium', 'xhigh', 'max', 'low'], max: ['max', 'xhigh', 'high', 'medium', 'low'] };
-/** 某个模型的档位：接口读到的优先，其次内置表 */
-function capsOf(cfg) {
-  const p = PROVIDERS[cfg.provider]; if (!p) return { off: null, levels: [], known: false };
-  const b = p.caps(cfg.model || p.model), r = cfg.caps;
-  return r ? { off: r.off == null ? b.off : r.off, levels: r.levels || b.levels, known: true, read: true, none: r.none } : b;
+const LEVEL_NAME = { off: '关闭', low: '低', high: '高', max: '最高', minimal: '最低', medium: '中', xhigh: '较高', on: '开启（不指定强度）' };
+/** 所选档位之后，依次尝试的相近档位（服务商不接受时） */
+const LADDER = {
+  off: ['off', 'low', 'minimal', 'medium'],
+  low: ['low', 'minimal', 'medium', 'high', 'on'],
+  high: ['high', 'medium', 'xhigh', 'max', 'low', 'on'],
+  max: ['max', 'xhigh', 'high', 'medium', 'on'],
+};
+/** 接口读到了这个模型的档位时：所选档位实际使用哪一档 { lv, note }；读不到时 lv 为所选档位 */
+function pickEffort(cfg, want) {
+  want = want || 'off';
+  const c = cfg.caps;
+  if (!c || c.none) return { lv: c && c.none ? '' : want, note: c && c.none ? '这个模型没有思考功能' : '' };
+  const ok = lv => (lv === 'off' ? c.off !== false : lv === 'on' ? true : !c.levels || c.levels.includes(lv));
+  const lv = LADDER[want].find(ok) || 'on';
+  return { lv, note: lv === want ? '' : `该模型没有“${LEVEL_NAME[want]}”档位，将使用“${LEVEL_NAME[lv] || lv}”` };
 }
-/** 用户选的档（off/low/high/max）在这个模型上实际使用的档：{ lv, exact, note } */
-function resolveEffort(cfg, want) {
-  const c = capsOf(cfg); want = want || 'off';
-  if (c.none) return { lv: '', exact: true, note: '这个模型没有思考功能' };
-  if (want === 'off') {
-    if (c.off || c.off == null) return { lv: 'off', exact: true, note: c.off == null ? '无法确认该模型能否关闭思考，不附加参数' : '' };
-    return { lv: c.levels[0] || '', exact: false, note: '该模型不能关闭思考' + (c.levels.length ? `，使用最低的一档“${c.levels[0]}”` : '') };
-  }
-  if (!c.levels.length) return { lv: 'on', exact: c.known, note: c.known ? '该模型不分强度，低、高、最高相同' : '无法确认该模型的档位，按“开启思考”处理' };
-  const lv = NEAR[want].find(x => c.levels.includes(x)) || c.levels[c.levels.length - 1];
-  return { lv, exact: lv === want, note: !c.known ? '无法确认该模型的档位，服务商不接受时自动换档或去掉这个参数' : lv === want ? '' : `该模型没有“${LEVEL_NAME[want]}”这一档，使用相近的“${lv}”` };
+/** 依次尝试的思考参数（去掉重复），最后一项为不附加任何参数 */
+function thinkLadder(cfg) {
+  const p = PROVIDERS[cfg.provider]; if (!p || !p.think) return [{ lv: '', t: {} }];
+  const first = pickEffort(cfg, cfg.effort).lv, list = [];
+  const seq = first ? [first].concat(LADDER[cfg.effort || 'off'].filter(x => x !== first)) : [];
+  for (const lv of seq.concat('')) { const t = lv ? p.think(lv) : {}; if (!list.some(x => JSON.stringify(x.t) === JSON.stringify(t))) list.push({ lv, t }); }
+  return list;
 }
-/** 某一档是否可选（已知该模型没有这一档的不可选） */
-function hasLevel(cfg, want) {
-  const c = capsOf(cfg);
-  if (c.none) return want === 'off';
-  if (!c.known) return true;
-  if (want === 'off') return c.off !== false;
-  return !c.levels.length || c.levels.includes(want);
-}
+const usedLevel = new Map();   // 本次运行中，某个模型、某一档实际被接受的参数位置（避免反复被拒）
 /* 各家已下线、或已不在官方列表中的旧模型：改用现在的默认模型 */
 const RETIRED = { deepseek: /^deepseek-(chat|reasoner)$/, moonshot: /^(moonshot-v1|kimi-k2|kimi-latest|kimi-thinking)/, zhipu: /^glm-4-(flash|plus)$/ };
 const retired = (provider, model) => !!(RETIRED[provider] && RETIRED[provider].test(String(model || '')));
@@ -117,12 +115,15 @@ async function callAnthropic(cfg, content, sys, schema) {
     { effort: false, format: true, cache: false, fallback: false },
     { effort: false, format: false, cache: false, fallback: false },
   ];
-  const ef = resolveEffort(cfg, cfg.effort), off = capsOf(cfg).off;
+  const tl = thinkLadder(cfg), mk = cfg.provider + '|' + model + '|' + (cfg.effort || 'off'), from = usedLevel.get(mk) || 0;
+  const all = attempts.slice(0, 2).map(a => Object.assign({ k: from }, a)).concat(tl.slice(from + 1).map((x, i) => ({ k: from + 1 + i, effort: true, format: true }))).concat([{ k: tl.length - 1, effort: true, format: false }]);
   let last;
-  for (const a of attempts) {
-    const body = { model, max_tokens: /^(high|xhigh|max)$/.test(ef.lv) ? 16000 : 8000, system: sys || X.AI_SYSTEM(), messages: [{ role: 'user', content }] };
+  for (const a of all) {
+    const th = tl[a.k] || tl[tl.length - 1];
+    const body = { model, max_tokens: /^(high|xhigh|max|on)$/.test(th.lv) ? 16000 : 8000, system: sys || X.AI_SYSTEM(), messages: [{ role: 'user', content }] };
     const oc = {};
-    if (a.effort && ef.lv) { oc.effort = PROVIDERS.anthropic.params(model, ef.lv).effort; if (ef.lv === 'off' && typeof off === 'string') body.thinking = { type: off }; }
+    if (th.t.effort) oc.effort = th.t.effort;
+    if (th.t.thinking) body.thinking = th.t.thinking;
     if (a.format) oc.format = { type: 'json_schema', schema: schema || X.AI_SCHEMA() };
     if (Object.keys(oc).length) body.output_config = oc;
     if (a.cache) body.cache_control = { type: 'ephemeral' };
@@ -130,6 +131,7 @@ async function callAnthropic(cfg, content, sys, schema) {
     if (a.fallback) { body.fallbacks = 'default'; headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; }
     const r = await post(url, headers, body);
     if (r.ok) {
+      noteLevel(cfg, mk, tl, a.k);
       const j = r.json || {};
       if (j.usage) { const u = j.usage, hit = u.cache_read_input_tokens || 0; used(cfg, (u.input_tokens || 0) + hit + (u.cache_creation_input_tokens || 0), hit, u.output_tokens || 0); } else used(cfg);
       if (j.stop_reason === 'refusal') throw new AIError('模型拒绝处理这段内容（refusal）。请改用规则处理或手动填写。');
@@ -150,24 +152,20 @@ async function callOpenAI(cfg, content, sys) {
   const headers = { 'content-type': 'application/json' };
   if (cfg.key) headers.Authorization = 'Bearer ' + cfg.key;
   const text = typeof content === 'string' ? content : content.filter(b => b.type === 'text').map(b => b.text).join('\n');
-  const pv = PROVIDERS[cfg.provider] || {}, ef = resolveEffort(cfg, cfg.effort), known = capsOf(cfg).known;
-  // 思考参数：先按所选档；不接受时换相近的档（档位不确定的模型），再不行就去掉这个参数
-  const P = lv => (pv.params && lv ? pv.params(cfg.model, lv) : {}), key = x => JSON.stringify(x);
-  const thinks = [P(ef.lv)];
-  if (!known && ef.lv && ef.lv !== 'off' && ef.lv !== 'on') for (const lv of ['high', 'medium', 'low', 'on']) thinks.push(P(lv));
-  if (Object.keys(thinks[0]).length) thinks.push({});
-  const uniq = thinks.filter((x, i) => thinks.findIndex(y => key(y) === key(x)) === i);
-  const attempts = [{ json: true, temp: true, think: uniq[0] }, { json: true, temp: false, think: uniq[0] }, { json: false, temp: false, think: uniq[0] }, ...uniq.slice(1).map(t => ({ json: true, temp: false, think: t })), { json: false, temp: false, think: uniq[uniq.length - 1] }]
-    .filter((a, i, all) => all.findIndex(b => a.json === b.json && (a.temp && !pv.noTemp) === (b.temp && !pv.noTemp) && key(a.think) === key(b.think)) === i);
+  const pv = PROVIDERS[cfg.provider] || {}, key = x => JSON.stringify(x);
+  // 思考参数：先按所选档；不接受时换相近的档，最后不附加这个参数
+  const tl = thinkLadder(cfg), mk = cfg.provider + '|' + cfg.model + '|' + (cfg.effort || 'off'), from = usedLevel.get(mk) || 0;
+  const attempts = [{ json: true, temp: true, k: from }, { json: true, temp: false, k: from }, ...tl.slice(from + 1).map((x, i) => ({ json: true, temp: false, k: from + 1 + i })), { json: false, temp: false, k: tl.length - 1 }]
+    .filter((a, i, all) => all.findIndex(b => a.json === b.json && (a.temp && !pv.noTemp) === (b.temp && !pv.noTemp) && a.k === b.k) === i);
   let last;
   for (const a of attempts) {
     const body = { model: cfg.model, messages: [{ role: 'system', content: sys || X.AI_SYSTEM() }, { role: 'user', content: text }] };
     if (a.temp && !pv.noTemp) body.temperature = 0;
-    Object.assign(body, a.think);
+    Object.assign(body, tl[a.k].t);
     if (a.json) body.response_format = { type: 'json_object' };
     const r = await post(url, headers, body);
     if (r.ok) {
-      if (key(a.think) !== key(uniq[0])) cfg.effortNote = '服务商不接受所选的思考强度，已自动调整' + (Object.keys(a.think).length ? '为相近的一档' : '为默认');
+      noteLevel(cfg, mk, tl, a.k);
       const u = r.json && r.json.usage;
       if (u) used(cfg, u.prompt_tokens || 0, u.prompt_cache_hit_tokens || (u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0, u.completion_tokens || 0); else used(cfg);
       const c = r.json && r.json.choices && r.json.choices[0] && r.json.choices[0].message;
@@ -180,6 +178,14 @@ async function callOpenAI(cfg, content, sys) {
   throw new AIError(friendly(last.status, last.json || last.text));
 }
 
+/** 记下实际被接受的一档；与所选不同时提示一次 */
+function noteLevel(cfg, mk, tl, k) {
+  const was = usedLevel.get(mk); usedLevel.set(mk, k);
+  if (k === 0 || was === k) return;
+  const lv = tl[k].lv, want = cfg.effort || 'off';
+  cfg.effortNote = lv ? `服务商不接受“${LEVEL_NAME[want]}”，已改用“${LEVEL_NAME[lv] || lv}”` : `服务商不接受思考强度参数，已按服务商的默认设置`;
+  if (api.onEffort) { try { api.onEffort(cfg.effortNote); } catch (e) { /* 忽略 */ } }
+}
 /** 用量回调：每次成功的请求一次；in 为输入总量（含缓存命中 hit），没有提供用量时为 null */
 function used(cfg, input, hit, out) { if (api.onUsage) { try { api.onUsage({ provider: cfg.provider, model: cfg.model, in: input == null ? null : input, hit: hit || 0, out: out || 0 }); } catch (e) { /* 记录失败不影响处理 */ } } }
 const log = [];   // 最近的请求：{ t, ms, ok, n, msg }，只在内存中，不含内容
@@ -253,5 +259,5 @@ async function test(cfg) {
   return r;
 }
 
-const api = root.CiteAI = { capsOf, resolveEffort, hasLevel, readCaps, LEVEL_NAME, retired, log, PROVIDERS, segment, parseText, parseDoc, test, AIError };
+const api = root.CiteAI = { pickEffort, readCaps, LEVEL_NAME, retired, log, PROVIDERS, segment, parseText, parseDoc, test, AIError };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

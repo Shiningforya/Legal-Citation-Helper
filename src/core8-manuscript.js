@@ -125,9 +125,7 @@ function noteIssues(item) {
       if (p.over && (p.over.added || []).length) add('warn', 'AI 补充，原文没有：' + p.over.added.map(x => x.label + '“' + x.v + '”').join('、') + '，请核对');
       (p.warns || []).filter(w => w.lv === 'error').forEach(w => add('error', w.m, w.r));
       const miss = missing(p); if (miss.length) add('error', '缺少' + miss.join('、'));
-      const t = T.TYPES[p.type], d = p.data || {};
-      if (t && /article|book|chapter|thesis/.test(p.type) && t.fields.some(f => PAGE_KEYS.includes(f.k)) && !PAGE_KEYS.some(k => String(d[k] || '').trim()))
-        add('warn', d.lead ? '未标页码：概括引用可不标；引用具体内容时请补充' : '未标页码：引用特定内容须标明页码', '第48条');
+      (p.warns || []).filter(w => w.lv === 'warn' && /^(未标页码|只有文章的首页)/.test(w.m)).forEach(w => add('warn', w.m, w.r));
       continue;
     }
     if (p.manual || !raw || SHORT_RE.test(raw) || !looksCited(raw)) continue;

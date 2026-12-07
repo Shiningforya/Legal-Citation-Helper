@@ -528,11 +528,28 @@ function makeCtx(opts) {
   const push = lv => (m, r) => { if (!warns.some(w => w.m === m)) warns.push({ lv, m, r }); };
   return { opts: Object.assign({}, DEFAULT_OPTS, opts || {}), warns, err: push('error'), warn: push('warn'), info: push('info') };
 }
+/** 外文文献中误用的全角标点改为半角；人名之间的顿号、全角逗号改为逗号（AI 与手动输入都会出现） */
+const FULL = { '，': ', ', '、': ', ', '；': '; ', '：': ': ', '（': ' (', '）': ') ', '！': '! ', '？': '? ' };
+function latinPunct(d, t) {
+  for (const f of t.fields) {
+    const v = d[f.k]; if (typeof v !== 'string' || !v || U.hasCJK(v.replace(/[，、；：（）！？]/g, ''))) continue;
+    if (/[，、；：（）！？]/.test(v)) d[f.k] = v.replace(/\s*([，、；：（）！？])\s*/g, (m, c) => FULL[c]).replace(/\s+/g, ' ').replace(/\(\s+/g, '(').replace(/\s+([),;:.!?])/g, '$1').trim();
+  }
+}
+/** 图书、论文没有所引页码时提示（第48条；英文期刊为第105、107条） */
+function pageHint(t, d, ctx) {
+  if (!/^(book|article)$/.test(t.lit || '') || t.cat === 'web' || ctx.opts.bib) return;
+  const k = t.fields.some(f => f.k === 'pin') ? 'pin' : t.fields.some(f => f.k === 'page') ? 'page' : null;
+  if (!k || clean(d[k])) return;
+  if (k === 'pin' && clean(d.first)) ctx.warn('只有文章的首页或起止页，没有所引页码：引用特定内容须标明所引页码' + (d.lead ? '；概括引用的可不标' : ''), t.lang === 'en' ? '第105、107条' : '第48条');
+  else ctx.warn(d.lead ? '未标页码：概括引用可不标；引用具体内容时请补充' : '未标页码：引用特定内容须标明页码', t.lang === 'en' ? '第107条' : '第48条');
+}
 function formatCitation(type, data, opts) {
   const t = T.TYPES[type];
   const ctx = makeCtx(opts);
   if (!t) return { text: '', warns: [{ lv: 'error', m: '未知的文献类型' }] };
   const d = Object.assign({}, data);
+  if (t.lang !== 'zh' && t.lang !== 'ja') latinPunct(d, t);
   let body = '';
   try { body = t.format(d, ctx) || ''; } catch (e) { ctx.err('格式化出错：' + e.message); }
   let text;
@@ -540,6 +557,7 @@ function formatCitation(type, data, opts) {
   else if (t.lang === 'ja') text = finishJA(body, d, ctx);
   else text = finishLatin(body, d, t.lang, ctx);
   text = text.replace(/，{2,}/g, '，').replace(/,\s*,/g, ',');
+  pageHint(t, data, ctx);
   const order = { error: 0, warn: 1, info: 2 };
   ctx.warns.sort((a, b) => order[a.lv] - order[b.lv]);
   return { text, plain: U.toPlain(text), html: U.toHTML(text), warns: ctx.warns, lang: t.lang };

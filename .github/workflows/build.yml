@@ -119,6 +119,8 @@ jobs:
         run: |
           # 更新说明取提交标题“：”之后的部分，如“法学引注助手 3.4.0：修复了一些已知问题”
           NOTES=$(printf '%s' "${SUBJECT:-$(git log -1 --format=%s)}" | head -n 1 | sed 's/^.*：//')
+          # 用“；”分隔的多条，排成编号列表，如“更新了……；修复了……”
+          NOTES=$(python3 -c 'import sys; p=[x.strip() for x in sys.argv[1].split("；") if x.strip()]; print("\n".join(f"{i}. {x}" for i, x in enumerate(p, 1)) if len(p) > 1 else sys.argv[1])' "$NOTES")
           python3 .github/scripts/make_latest.py out "$NOTES"
           VER=$(jq -r .version out/latest.json)
           if [ "${GITHUB_REF_TYPE}" = tag ] && [ "v${VER}" != "${GITHUB_REF_NAME}" ]; then

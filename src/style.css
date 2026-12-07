@@ -497,6 +497,7 @@ span.tag { cursor: default; }
 .cf .btns { justify-content: flex-end; }
 .cf .btn[disabled] { opacity: .55; cursor: not-allowed; }
 .detail li.bad-li { color: var(--red); }
+.cf.intro:focus { outline: none; }
 .cf.intro h3 { color: var(--ink); font-size: 20px; }
 .intro-list { margin: 0; padding-left: 22px; display: grid; gap: 12px; line-height: 1.6; font-size: 14.5px; overflow: auto; min-height: 0; }
 .intro-list li strong { display: block; font-weight: 600; margin-bottom: 2px; }

@@ -150,20 +150,25 @@ async function confirmMany(n, what) {
   const e = estimateTokens(n), c = aiCfg(), cost = costOf(c.provider + '|' + c.model, e), d = usageSum('day'), t = usageSum('total');
   return await choose(`将逐条调用 AI 处理 ${n} ${what}`, `调用较多，可能花费较多 token。预计约 ${tok(e.in + e.out)} token${cost ? `，${money({ [cost.cur]: cost.v })}` : ''}${e.rough ? '（粗略估计）' : '（按以往平均估计）'}${S.aiEffort && S.aiEffort !== 'off' ? `；思考强度为“${AI.LEVEL_NAME[S.aiEffort]}”，会更多` : ''}。今日已用 ${tok(d.in + d.out)} token，累计 ${tok(t.in + t.out)} token。以上仅供参考，以服务商账单为准。`, [['', '取消'], ['go', '继续处理']]) === 'go';
 }
-/** 思考强度：随模型给出可选的档 */
+/** 思考强度：四档固定；模型没有所选档位时自动用最接近的一档（能从接口读到档位的，先告诉用户） */
 function effortCell() {
-  const c = aiCfg(), cur = S.aiEffort || 'off', r = AI.resolveEffort(c, cur), k = AI.capsOf(c), note = el('small', { class: 'muted', style: 'display:block' });
-  note.textContent = [r.note, cur === 'off' && r.exact && !r.note ? '默认关闭。开启后更慢、更费 token' : '', k.read ? '档位由服务商接口提供' : ''].filter(Boolean).join('；');
-  const sel = el('select', { class: 'sm', 'aria-label': '思考强度', onchange: e => { S.aiEffort = e.target.value; saveSet(); const box = e.target.closest('.cell'); box.innerHTML = ''; box.append(...effortCell()); } },
-    ['off', 'low', 'high', 'max'].map(v => { const has = AI.hasLevel(c, v); return el('option', { value: v, selected: v === cur, disabled: !has && v !== cur }, AI.LEVEL_NAME[v] + (has ? '' : '（该模型无此档）')); }));
+  const c = aiCfg(), cur = S.aiEffort || 'off', r = AI.pickEffort(c, cur), note = el('small', { class: 'muted', style: 'display:block' });
+  note.textContent = r.note || (cur === 'off' ? '默认关闭。开启后更慢、更费 token；模型没有所选档位时，自动用最接近的一档' : '模型没有所选档位时，自动用最接近的一档');
+  const sel = el('select', { class: 'sm', 'aria-label': '思考强度', onchange: async e => {
+    S.aiEffort = e.target.value; saveSet();
+    const box = e.target.closest('.cell'); box.innerHTML = ''; box.append(...effortCell());
+    const x = AI.pickEffort(aiCfg(), S.aiEffort); if (x.note) await choose('思考强度', x.note + '。', [['', '知道了']]);
+  } }, ['off', 'low', 'high', 'max'].map(v => el('option', { value: v, selected: v === cur }, AI.LEVEL_NAME[v])));
   return [el('span', { class: 'grow' }, '思考强度', note), sel];
 }
+AI.onEffort = msg => toast(msg, 5000);
 /** 连接后读取这个模型的思考档位；服务商不提供的用内置表 */
 async function loadCaps() {
   const c = aiCfg(), k = c.provider + '|' + c.model, r = await AI.readCaps(c).catch(() => null);
   if (!r && !(S.aiCaps || {})[k]) return;
   S.aiCaps = Object.assign({}, S.aiCaps); if (r) S.aiCaps[k] = r; else delete S.aiCaps[k];
   saveSet(true);
+  const x = AI.pickEffort(aiCfg(), S.aiEffort || 'off'); if (x.note) choose('思考强度', x.note + '。', [['', '知道了']]);
   if ($('#sheetBg').classList.contains('on') && setTab === 'ai') renderSettings();
 }
 function usageSettings() {
@@ -175,8 +180,7 @@ function usageSettings() {
   return [el('div', { class: 'group-title', text: '用量（仅供参考）' }), el('div', { class: 'group' }, ...rows,
     c.model ? el('div', { class: 'cell col' }, el('span', { class: 'lab', text: `单价（可不填）：${c.model}，每百万 token` }), el('div', { class: 'prices' }, inp('in', '输入'), inp('hit', '缓存命中的输入'), inp('out', '输出'),
       el('label', { class: 'price' }, el('span', {}, '币种'), el('select', { class: 'sm', onchange: e => set('cur', e.target.value) }, ['¥', '$'].map(x => el('option', { value: x, selected: pr.cur === x }, x)))))) : null,
-    el('div', { class: 'cell' }, el('span', { class: 'grow small muted' }, '清零后从头记录'), el('button', { class: 'btn sm', onclick: async () => { if (await ask('清零 AI 用量记录？')) { store.set('aiUsage', { total: {}, days: {} }); renderSettings(); } } }, '清零'))),
-    el('p', { class: 'group-note', text: '按服务商返回的 token 数记录，只记数字，不记内容，保存在本机。不填单价时只显示 token；填了才按当前单价估算开销（不分时段、不含优惠）。仅供参考，以服务商账单为准。' })];
+    el('div', { class: 'cell' }, el('span', { class: 'grow small muted' }, '清零后从头记录'), el('button', { class: 'btn sm', onclick: async () => { if (await ask('清零 AI 用量记录？')) { store.set('aiUsage', { total: {}, days: {} }); renderSettings(); } } }, '清零')))];
 }
 /** 连接状态与“连接 / 测试连接 / 断开连接”按钮（AI 服务、WebDAV 共用） */
 let linkMsg = null;   // 刚连接成功时显示的说明
@@ -334,25 +338,30 @@ function syncSettings() {
   return out.filter(Boolean);
 }
 /* ---------- 注意事项：首次打开时显示，之后可在设置中查看 ---------- */
+/* 注意事项：内容改动后，看过旧内容的人会再看到一次（按内容自动判断，不用另记版本号） */
+const INTRO = [
+  ['PDF 识别的可靠程度', '识别结果会标出置信度，无法从文件中印证的字段标为“待确认”。扫描版 PDF 中没有文字信息，只能从文件名或 AI 推测，请勿过度依赖自动识别的结果。'],
+  ['联网核查（默认开启）', '信息不全或无法印证时，查询 Crossref、OpenAlex 的公开书目数据补全或印证，只发送标题、第一作者或 DOI；中文期刊收录有限。'],
+  ['AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。“AI 处理”由 AI 逐条拆解原文，并用规则核对、回填，缺少的信息再联网补全，单个引注与批量引注相同；“AI 补全”保留规则拆解的结果，只补缺少的信息。批量处理会花费较多 token，可在“设置 → AI 服务”查看用量。'],
+  ['请人工复核', '自动识别可能出错，建议人工复核，尤其是标为橙色、红色（置信度较低、待确认）的内容。'],
+];
+const INTRO_KEY = (() => { let h = 5381; for (const ch of JSON.stringify(INTRO)) h = ((h * 33) ^ ch.codePointAt(0)) >>> 0; return 'v' + h.toString(36); })();
 function showIntro() {
   if ($('.intro-bg')) return;
   const bg = el('div', { class: 'cf-bg intro-bg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'introTitle' });
-  const close = () => { store.set('introSeen', true); document.removeEventListener('keydown', onKey); bg.remove(); };
+  const seen = store.get('introSeen', false), renewed = !!seen && seen !== INTRO_KEY;
+  const close = () => { store.set('introSeen', INTRO_KEY); document.removeEventListener('keydown', onKey); bg.remove(); };
   const onKey = e => { if (e.key === 'Escape') close(); };
-  const item = (n, title, ...body) => el('li', {}, el('strong', {}, title), el('span', {}, ...body));
-  bg.append(el('div', { class: 'cf intro' },
-    el('h3', { id: 'introTitle' }, '注意事项'),
-    el('ol', { class: 'intro-list' },
-      item(1, 'PDF 识别的可靠程度', '识别结果会标出置信度，无法从文件中印证的字段标为“待确认”。扫描版 PDF 中没有文字信息，只能从文件名或 AI 推测，请勿过度依赖自动识别的结果。'),
-      item(2, '联网核查（默认开启）', '信息不全或无法印证时，查询 Crossref、OpenAlex 的公开书目数据补全或印证，只发送标题、第一作者或 DOI；中文期刊收录有限。'),
-      item(3, 'AI 识别（可选）', '规则无法读全的文献可交给 AI 识别。需要自备 API 密钥（DeepSeek、通义千问、Kimi、智谱等均可）；使用时，待识别的文字会发送给你选择的服务商。“AI 处理”由 AI 逐条拆解原文，并用规则核对、回填，缺少的信息再联网补全，单个引注与批量引注相同；“AI 补全”保留规则拆解的结果，只补缺少的信息。批量处理会花费较多 token，可在“设置 → AI 服务”查看用量。'),
-      item(4, '请人工复核', '自动识别可能出错，建议人工复核，尤其是标为橙色、红色（置信度较低、待确认）的内容。')),
+  const box = el('div', { class: 'cf intro', tabindex: '-1' },
+    el('h3', { id: 'introTitle' }, renewed ? '注意事项（内容有更新）' : '注意事项'),
+    el('ol', { class: 'intro-list' }, INTRO.map(([t, d]) => el('li', {}, el('strong', {}, t), el('span', {}, d)))),
     el('div', { class: 'btns' },
       el('button', { class: 'btn', onclick: () => { close(); openSettings('ai'); } }, '去设置 AI'),
-      el('button', { class: 'btn filled', onclick: close }, '开始使用'))));
+      el('button', { class: 'btn filled', onclick: close }, '开始使用')));
+  bg.append(box);
   document.body.append(bg);
   document.addEventListener('keydown', onKey);
-  setTimeout(() => { const b = bg.querySelector('.btn.filled'); if (b) b.focus(); }, 50);
+  setTimeout(() => box.focus(), 50);   // 不落在“开始使用”上，以免误按回车就关掉
 }
 
 /* ---------- 检查更新（桌面版默认开启，网页版默认关闭） ---------- */
@@ -494,7 +503,11 @@ async function latestRelease() {
 }
 /** 检查更新；manual 为真时忽略“每天一次”和“忽略此版本”；inSettings 为真时结果直接显示在设置中，不弹出顶部提示 */
 async function checkUpdate(manual, inSettings) {
-  if (!manual && Date.now() - store.get('updLast', 0) < 20 * 3600000) return {};
+  if (!manual && Date.now() - store.get('updLast', 0) < 20 * 3600000) {   // 不必再联网：用上次查到的结果
+    const k = store.get('updLatest', null);
+    if (k && k.version && verCmp(k.version, APP_VERSION) > 0 && !inSettings && store.get('updSkip', '') !== k.version) showUpdate(k.version, k.url, k.notes || '');
+    return {};
+  }
   try {
     const j = await latestRelease();
     store.set('updLast', Date.now());
@@ -502,7 +515,7 @@ async function checkUpdate(manual, inSettings) {
     const newer = !!version && verCmp(version, APP_VERSION) > 0;
     if (j.line) store.set('updLine', j.line);
     const url = notesUrl(version);
-    store.set('updLatest', newer ? { version, url } : null);
+    store.set('updLatest', newer ? { version, url, notes: String(j.notes || '').slice(0, 400) } : null);
     if (newer && !inSettings && (manual || store.get('updSkip', '') !== version)) showUpdate(version, url, j.notes || '');
     if (!newer) $('#updBanner').hidden = true;
     return { newer, version, url };
@@ -516,7 +529,7 @@ function openRelease(url) {
 }
 function showUpdate(version, url, notes) {
   const box = $('#updBanner'); box.innerHTML = '';
-  const first = String(notes).split(/\n/).map(x => x.replace(/^[-*#\s]+/, '').trim()).filter(Boolean)[0] || '';
+  const lines = String(notes).split(/\n/).map(x => x.replace(/^[-*#\s]+/, '').replace(/^\d+[.、]\s*/, '').trim()).filter(Boolean), first = lines.join('；');
   box.append(el('span', { class: 'upd-dot' }),
     el('span', { class: 'grow' }, el('strong', {}, `发现新版本 ${version}`), el('span', { class: 'muted' }, `（当前 ${APP_VERSION}）`), first ? el('span', { class: 'muted small upd-note' }, first) : null),
     el('button', { class: 'btn ghost sm', onclick: () => openRelease(notesUrl(version)) }, '更新说明'),
@@ -2336,20 +2349,28 @@ const GENERAL_RULES = [
   { t: '统计数据（第92—94条）', items: ['除业内周知的事实外，统计数据应标明出处；自行检索计算的应说明来源和检索方法。', '精确程度应与样本和数据质量相称；图的标题在图下，表的标题在表上。'] },
   { t: '外文文献通则（第95—98条）', items: ['外文文献信息一般不翻译；有中文译本的优先引用或提示中文译本。', '人名“名从主人”，按自然顺序，不写成“Alford, William P.”；华人作者姓在前的，姓氏大写或小型大写，如 HE Haibo。', '报刊名称一般写全称，慎用简称。'] },
 ];
+/** 在已排好格式的示例中高亮搜索词（只改文字，不动斜体等格式） */
+function markIn(node, q) {
+  if (!q) return node;
+  const w = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), hits = [];
+  while (w.nextNode()) if (w.currentNode.nodeValue.includes(q)) hits.push(w.currentNode);
+  for (const t of hits) { const f = document.createDocumentFragment(); t.nodeValue.split(q).forEach((x, i) => { if (i) f.append(el('mark', {}, q)); f.append(x); }); t.replaceWith(f); }
+  return node;
+}
 function renderRules() {
   const q = $('#ruleSearch').value.trim();
   const box = $('#ruleList2'); box.innerHTML = '';
   const hl = s => { const h = esc(s); return q ? h.split(esc(q)).join('<mark>' + esc(q) + '</mark>') : h; };
   const secs = GENERAL_RULES.map(g => ({ title: g.t, items: g.items, ex: g.ex || [] }));
-  for (const id of T.ORDER) { const t = T.TYPES[id]; secs.push({ title: t.label, sub: t.group, items: t.rules, ex: [U.toPlain(T.formatCitation(id, t.example, opts()).text)], type: id }); }
+  for (const id of T.ORDER) { const t = T.TYPES[id]; secs.push({ title: t.label, sub: t.group, items: t.rules, ex: [T.formatCitation(id, t.example, opts()).html], type: id }); }
   let shown = 0;
   for (const s of secs) {
-    if (q && !(s.title + (s.sub || '') + s.items.join('') + s.ex.join('')).includes(q)) continue;
+    if (q && !(s.title + (s.sub || '') + s.items.join('') + s.ex.map(x => x.replace(/<[^>]+>/g, '')).join('')).includes(q)) continue;
     shown++;
     const card = el('div', { class: 'card rule-card' },
       el('div', { class: 'card-head' }, el('span', { class: 'title', html: hl(s.title) }), s.sub ? el('span', { class: 'badge' }, s.sub) : null, el('span', { class: 'spacer' }),
         s.type ? el('button', { class: 'btn ghost sm', onclick: () => { formData = Object.assign({}, T.TYPES[s.type].example); lastSource = ''; setType(s.type, true); showPage('gen'); } }, '用此类型') : null),
-      el('div', { class: 'card-body' }, el('ul', {}, s.items.map(i => el('li', { html: hl(i) }))), s.ex.map(x => el('div', { class: 'ex', html: hl(x) }))));
+      el('div', { class: 'card-body' }, el('ul', {}, s.items.map(i => el('li', { html: hl(i) }))), s.ex.map(x => markIn(el('div', { class: 'ex', html: x }), q))));
     box.append(card);
   }
   if (!shown) box.append(el('div', { class: 'empty', text: '没有匹配的规则。' }));
@@ -2367,6 +2388,6 @@ if (D) {
   })();
 }
 if (S.updateCheck) setTimeout(() => checkUpdate(false), 3000);
-if (!store.get('introSeen', false)) setTimeout(showIntro, 400);   // 首次打开时显示注意事项
+if (store.get('introSeen', false) !== INTRO_KEY) setTimeout(showIntro, 400);   // 首次打开、内容有更新时显示注意事项
 const lastPage = store.get('page', 'gen'); if (lastPage !== 'gen' && $('#pg-' + lastPage)) showPage(lastPage);
 })();
